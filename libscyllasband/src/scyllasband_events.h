@@ -46,6 +46,7 @@ std::pair<std::vector<int64_t>, std::vector<int64_t>> balanced_context(const std
 // supported range (kDeliveryRanges). The graphs' fifth delivery input (whisper, from training) is always sent as off.
 struct Delivery {
     std::array<std::optional<double>, 4> axes{2.0, 2.0, 2.0, 2.0};
+    bool expanded_range = false;
 
     // NULL, "" or "neutral": neutral; "auto": every channel unconditioned; else "axis=value,..." pairs.
     static Delivery parse(const char* spec);

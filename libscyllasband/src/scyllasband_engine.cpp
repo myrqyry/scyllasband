@@ -378,7 +378,6 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const std::
                     view(DType::f32, {1, frames}, log_duration.data()), view(DType::i64, {1, frames}, sentence_type.data())})
             .values;
     };
-    const bool heun = sampler == "heun";
     const bool fused = !chosen.vector_flow.empty() && sampler == fused_sampler_ && steps == fused_steps_;
     if (fused) {
         x = run(chosen.vector_flow,
@@ -390,19 +389,34 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const std::
                  view(DType::f32, {1, frames}, log_duration.data()), view(DType::i64, {1, frames}, sentence_type.data())})
                 .values;
     }
-    const float n = static_cast<float>(steps), n2 = static_cast<float>(2 * steps);
+    const float dt = 1.0f / static_cast<float>(steps);
+    auto stage = [&](const std::vector<float>& source, const std::vector<float>& slope, float amount) {
+        std::vector<float> state(source.size());
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const std::size_t frame = i % F;
+            state[i] = (source[i] + slope[i] * amount) * static_cast<float>(latent_mask[frame]);
+        }
+        return state;
+    };
     for (int step = 0; step < (fused ? 0 : steps); ++step) {
-        std::vector<float> a = velocity(x, static_cast<float>(static_cast<double>(step) / steps));
-        if (heun) {
-            for (std::size_t i = 0; i < x.size(); ++i) probe[i] = x[i] + a[i] / n;
-            std::vector<float> b = velocity(probe, static_cast<float>(static_cast<double>(step + 1) / steps));
-            for (std::size_t i = 0; i < x.size(); ++i) x[i] = x[i] + (a[i] + b[i]) / n2;
+        const float t = static_cast<float>(static_cast<double>(step) / steps);
+        std::vector<float> k1 = velocity(x, t);
+        if (sampler == "heun") {
+            std::vector<float> k2 = velocity(stage(x, k1, dt), t + dt);
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] += (k1[i] + k2[i]) * (dt * 0.5f);
+        } else if (sampler == "midpoint") {
+            std::vector<float> k2 = velocity(stage(x, k1, dt * 0.5f), t + dt * 0.5f);
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] += k2[i] * dt;
+        } else if (sampler == "rk4") {
+            std::vector<float> k2 = velocity(stage(x, k1, dt * 0.5f), t + dt * 0.5f);
+            std::vector<float> k3 = velocity(stage(x, k2, dt * 0.5f), t + dt * 0.5f);
+            std::vector<float> k4 = velocity(stage(x, k3, dt), t + dt);
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] +=
+                (k1[i] + 2.0f * k2[i] + 2.0f * k3[i] + k4[i]) * (dt / 6.0f);
         } else {
-            for (std::size_t i = 0; i < x.size(); ++i) x[i] = x[i] + a[i] / n;
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] += k1[i] * dt;
         }
-        for (std::size_t d = 0; d < D; ++d) {
-            for (std::size_t t = 0; t < F; ++t) x[d * F + t] = x[d * F + t] * static_cast<float>(latent_mask[t]);
-        }
+        for (std::size_t i = 0; i < x.size(); ++i) x[i] *= static_cast<float>(latent_mask[i % F]);
     }
 
     SentenceResult result;
@@ -751,7 +765,8 @@ struct StreamSettings {
 
 StreamSettings stream_settings(const Engine& engine, const SynthesisOptions& options) {
     std::string sampler = unicode::encode(unicode::lower(unicode::decode(options.sampler.empty() ? engine.default_sampler() : options.sampler)));
-    if (sampler != "heun" && sampler != "euler") throw std::invalid_argument("Unsupported sampler '" + sampler + "'; choose one of heun, euler");
+    if (sampler != "heun" && sampler != "euler" && sampler != "midpoint" && sampler != "rk4")
+        throw std::invalid_argument("Unsupported sampler '" + sampler + "'; choose one of heun, euler, midpoint, rk4");
     if (!(options.speed > 0.0) || !std::isfinite(options.speed)) throw std::invalid_argument("speed must be positive");
     if (options.steps < 0) throw std::invalid_argument("steps must be positive");
     if (!std::isfinite(options.temperature)) throw std::invalid_argument("temperature must be finite");

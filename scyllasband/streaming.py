@@ -60,6 +60,7 @@ class StreamOptions:
     seed: int | None = None
     temperature: float = 1.0
     pause_ms: float = 0.0          # extra silence where the voice, language or delivery changes
+    expand_delivery_range: bool = False
 
 
 SENTENCE_END = frozenset({"<end_stmt>", "<end_question>", "<end_exclaim>", "<ellipsis>"})
@@ -81,7 +82,8 @@ def synthesize_plan_stream(engine: Engine, plan: SynthesisPlan, options: StreamO
     previous_chain: str | None = None
     for chain in _chains(plan.chunks):
         stream = _ChainStream(engine, chain)
-        values, present, _ = delivery_tensors(chain[0].delivery)
+        values, present, _ = delivery_tensors(chain[0].delivery,
+                                               expand_range=chain[0].expand_delivery_range)
         tail: np.ndarray | None = None
         start = 0
         while True:

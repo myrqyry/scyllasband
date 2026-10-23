@@ -15,7 +15,15 @@ from .streaming import StreamingEvent, StreamOptions, render_plan, synthesize_pl
 from .text_normalizer import normalize_spoken_text
 
 SUPPORTED_BACKENDS = ("onnx", "litert", "coreml", "coreai")
-SUPPORTED_SAMPLERS = ("heun", "euler")
+SUPPORTED_SAMPLERS = ("heun", "euler", "midpoint", "rk4")
+# Compute-budget presets, not claims that a higher tier necessarily sounds better.
+QUALITY_PRESETS = {
+    "draft": (2, "euler", 1.0),
+    "standard": (None, None, 1.0),
+    "high": (8, "heun", 0.92),
+    "ultra": (16, "rk4", 0.88),
+}
+SUPPORTED_QUALITIES = tuple(QUALITY_PRESETS)
 
 
 @dataclass(frozen=True)
@@ -24,11 +32,13 @@ class SynthesisRequest:
     voice_id: str
     language: str | None = None
     delivery: Mapping[str, Any] | str | None = None
+    quality: str = "standard"
+    expand_delivery_range: bool = False
     speed: float = 1.0
     steps: int | None = None          # bundle default (4)
     sampler: str | None = None        # bundle default (euler)
     seed: int | None = None
-    temperature: float = 1.0
+    temperature: float | None = None
     normalize_text: bool = True
 
 
@@ -108,46 +118,64 @@ class ScyllasBandRuntime:
         return normalize_spoken_text(text, language=language)
 
     # --- planning -----------------------------------------------------------------------------------------------------
-    def plan_records(self, records: Sequence[Mapping[str, Any]], *, normalize: bool = True, source_kind: str = "text") -> SynthesisPlan:
-        return plan_records(records, resolve_language=self.resolve_language_for_voice, normalize=normalize, source_kind=source_kind)
+    def plan_records(self, records: Sequence[Mapping[str, Any]], *, normalize: bool = True,
+                     source_kind: str = "text", expand_delivery_range: bool = False) -> SynthesisPlan:
+        return plan_records(records, resolve_language=self.resolve_language_for_voice, normalize=normalize,
+                            source_kind=source_kind, expand_delivery_range=expand_delivery_range)
 
     def plan_text(self, text: str, *, voice_id: str, language: str | None = None, delivery: Any = None,
-                  normalize: bool = True) -> SynthesisPlan:
-        return self.plan_records(records_from_text(text, voice=voice_id, language=language, delivery=delivery), normalize=normalize)
+                  normalize: bool = True, expand_delivery_range: bool = False) -> SynthesisPlan:
+        return self.plan_records(records_from_text(text, voice=voice_id, language=language, delivery=delivery),
+                                 normalize=normalize, expand_delivery_range=expand_delivery_range)
 
     # --- synthesis ----------------------------------------------------------------------------------------------------
-    def stream_options(self, *, steps: int | None = None, sampler: str | None = None, speed: float = 1.0, seed: int | None = None,
-                       temperature: float = 1.0, pause_ms: float = 0.0) -> StreamOptions:
-        sampler = (sampler or self.default_sampler).lower()
-        if sampler not in SUPPORTED_SAMPLERS:
-            raise ValueError(f"Unsupported sampler {sampler!r}; choose one of {', '.join(SUPPORTED_SAMPLERS)}")
-        if float(speed) <= 0:
-            raise ValueError("speed must be positive")
-        return StreamOptions(steps=int(steps or self.default_steps), sampler=sampler, speed=float(speed), seed=seed,
-                             temperature=float(temperature), pause_ms=float(pause_ms))
+    def stream_options(self, *, quality: str = "standard", steps: int | None = None, sampler: str | None = None,
+                       speed: float = 1.0, seed: int | None = None, temperature: float | None = None,
+                       pause_ms: float = 0.0, expand_delivery_range: bool = False) -> StreamOptions:
+        choice = str(quality).lower().strip()
+        if choice not in QUALITY_PRESETS:
+            raise ValueError(f"Unsupported quality {quality!r}; choose one of {', '.join(SUPPORTED_QUALITIES)}")
+        preset_steps, preset_sampler, preset_temperature = QUALITY_PRESETS[choice]
+        count = int(steps if steps is not None else preset_steps if preset_steps is not None else self.default_steps)
+        solver = str(sampler if sampler is not None else preset_sampler or self.default_sampler).lower()
+        if solver not in SUPPORTED_SAMPLERS:
+            raise ValueError(f"Unsupported sampler {solver!r}; choose one of {', '.join(SUPPORTED_SAMPLERS)}")
+        if count <= 0:
+            raise ValueError("steps must be positive")
+        if not np.isfinite(float(speed)) or float(speed) <= 0:
+            raise ValueError("speed must be finite and positive")
+        temp = float(preset_temperature if temperature is None else temperature)
+        if not np.isfinite(temp) or temp < 0:
+            raise ValueError("temperature must be finite and nonnegative")
+        return StreamOptions(steps=count, sampler=solver, speed=float(speed), seed=seed,
+                             temperature=temp, pause_ms=float(pause_ms),
+                             expand_delivery_range=bool(expand_delivery_range))
 
     def synthesize(self, request: SynthesisRequest, *, progress: TextIO | None = None) -> SynthesisResult:
         plan = self.plan_text(request.text, voice_id=request.voice_id, language=request.language, delivery=request.delivery,
-                              normalize=request.normalize_text)
+                              normalize=request.normalize_text, expand_delivery_range=request.expand_delivery_range)
         if not plan.chunks:
             raise ValueError("Nothing to speak: the text has no words")
-        options = self.stream_options(steps=request.steps, sampler=request.sampler, speed=request.speed, seed=request.seed,
-                                      temperature=request.temperature)
+        options = self.stream_options(quality=request.quality, steps=request.steps, sampler=request.sampler,
+                                      speed=request.speed, seed=request.seed, temperature=request.temperature,
+                                      expand_delivery_range=request.expand_delivery_range)
         audio, sample_rate, metadata = render_plan(self.engine, plan, options, progress=progress)
         metadata.update(backend=self.backend, bundle_dir=str(self.bundle_dir), voice_id=request.voice_id,
                         language=plan.chunks[0].language, delivery=plan.chunks[0].delivery, steps=options.steps,
-                        sampler=options.sampler, speed=options.speed, seed=request.seed)
+                        sampler=options.sampler, speed=options.speed, seed=request.seed, quality=request.quality)
         return SynthesisResult(audio=audio, sample_rate=sample_rate, metadata=metadata)
 
     def synthesize_stream(self, records: Sequence[Mapping[str, Any]], *, normalize: bool = True, progress: TextIO | None = None,
                           **options: Any) -> Iterator[StreamingEvent]:
-        plan = self.plan_records(records, normalize=normalize)
-        return synthesize_plan_stream(self.engine, plan, self.stream_options(**options), progress=progress)
+        stream = self.stream_options(**options)
+        plan = self.plan_records(records, normalize=normalize, expand_delivery_range=stream.expand_delivery_range)
+        return synthesize_plan_stream(self.engine, plan, stream, progress=progress)
 
     def render_records(self, records: Sequence[Mapping[str, Any]], *, normalize: bool = True, progress: TextIO | None = None,
                        **options: Any) -> SynthesisResult:
-        plan = self.plan_records(records, normalize=normalize)
-        audio, sample_rate, metadata = render_plan(self.engine, plan, self.stream_options(**options), progress=progress)
+        stream = self.stream_options(**options)
+        plan = self.plan_records(records, normalize=normalize, expand_delivery_range=stream.expand_delivery_range)
+        audio, sample_rate, metadata = render_plan(self.engine, plan, stream, progress=progress)
         return SynthesisResult(audio=audio, sample_rate=sample_rate, metadata=dict(metadata, backend=self.backend))
 
     def warmup(self, *, voice_id: str | None = None) -> dict[str, Any]:

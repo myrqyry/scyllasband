@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 import re
 from typing import Any, Iterable, Mapping, Sequence
 
-from .delivery import delivery_spec, resolve_delivery
+from .delivery import delivery_range_expanded, delivery_spec, resolve_delivery
 from .text_normalizer import normalize_spoken_text
 
 # A sentence ends after a terminal punctuation run (and any closing quotes/brackets) followed by whitespace.
@@ -32,6 +32,7 @@ class PlanChunk:
     text: str
     source_text: str
     paragraph_end: bool = False
+    expand_delivery_range: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -85,7 +86,7 @@ def split_for_retry(text: str, *, min_share: float = 0.0) -> list[str]:
 
 
 def plan_records(records: Sequence[Mapping[str, Any]], *, resolve_language, normalize: bool = True,
-                 source_kind: str = "text") -> SynthesisPlan:
+                 source_kind: str = "text", expand_delivery_range: bool = False) -> SynthesisPlan:
     """``records``: dicts with text, voice and optional language / delivery. ``resolve_language(voice, language)``
     returns the trained locale for the voice."""
     plan = SynthesisPlan(source_kind=source_kind)
@@ -96,8 +97,10 @@ def plan_records(records: Sequence[Mapping[str, Any]], *, resolve_language, norm
         if not voice:
             raise ValueError(f"Record {record_index + 1} has no voice")
         language = resolve_language(voice, record.get("language"))
-        delivery = resolve_delivery(record.get("delivery"))
-        key = (voice, language, delivery_spec(delivery))
+        wide = delivery_range_expanded(record.get("delivery"),
+                                       default=bool(record.get("expand_delivery_range", expand_delivery_range)))
+        delivery = resolve_delivery(record.get("delivery"), expand_range=wide)
+        key = (voice, language, delivery_spec(delivery, expand_range=wide))
         if key != chain_key:
             chain_key, chain_serial = key, chain_serial + 1
         paragraphs = [p for p in _PARAGRAPH_RE.split(str(record.get("text") or "")) if p.strip()]
@@ -109,7 +112,8 @@ def plan_records(records: Sequence[Mapping[str, Any]], *, resolve_language, norm
                 plan.chunks.append(PlanChunk(
                     chunk_id=f"chunk_{index + 1:04d}", index=index, record_index=record_index, chain_id=f"chain_{chain_serial:03d}",
                     voice=voice, language=language, delivery=delivery, text=sentence, source_text=paragraph.strip(),
-                    paragraph_end=sentence_index == len(sentences) - 1 and paragraph_index < len(paragraphs) - 1))
+                    paragraph_end=sentence_index == len(sentences) - 1 and paragraph_index < len(paragraphs) - 1,
+                    expand_delivery_range=wide))
     return plan
 
 

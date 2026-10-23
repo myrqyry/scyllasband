@@ -264,10 +264,16 @@ Delivery Delivery::parse(const char* spec) {
     }
     for (const auto& [key, raw] : fields) {
         if (key == "whisper") throw std::invalid_argument("Whisper is not supported; remove whisper from the delivery");
+        if (key == "range") {
+            const std::string mode = unicode::encode(unicode::lower(unicode::decode(raw)));
+            if (mode == "expanded" || mode == "wide" || mode == "full") out.expanded_range = true;
+            else if (mode == "standard" || mode == "safe" || mode == "clamped") out.expanded_range = false;
+            else throw std::invalid_argument("Delivery range must be 'standard' or 'expanded'");
+        }
     }
     for (const auto& [key, raw] : fields) {
         auto axis = std::find_if(std::begin(kDeliveryAxes), std::end(kDeliveryAxes), [&](const char* name) { return key == name; });
-        if (axis == std::end(kDeliveryAxes)) throw std::invalid_argument("Delivery accepts only energy, tension, valence, assertiveness");
+        if (axis == std::end(kDeliveryAxes) && key != "range") throw std::invalid_argument("Delivery accepts only energy, tension, valence, assertiveness, range");
     }
     auto field = [&](const std::string& key) -> const std::string* {
         for (const auto& item : fields) {
@@ -286,7 +292,7 @@ Delivery Delivery::parse(const char* spec) {
         double number = 0.0;
         if (!python_float(*raw, number)) throw std::invalid_argument("Delivery " + key + " must be a number in [0, 4] or auto");
         if (!std::isfinite(number) || number < 0.0 || number > 4.0) throw std::invalid_argument("Delivery " + key + " must be finite and within [0, 4]");
-        out.axes[index] = std::min(std::max(number, kDeliveryRanges[index][0]), kDeliveryRanges[index][1]);
+        out.axes[index] = out.expanded_range ? number : std::min(std::max(number, kDeliveryRanges[index][0]), kDeliveryRanges[index][1]);
     }
     return out;
 }
@@ -312,7 +318,7 @@ Json Delivery::to_json() const {
 }
 
 std::string Delivery::spec() const {
-    std::string out;
+    std::string out = expanded_range ? "range=expanded," : "";
     for (std::size_t i = 0; i < 4; ++i) out += (i ? "," : "") + std::string(kDeliveryAxes[i]) + "=" + (axes[i] ? format_float(*axes[i]) : "auto");
     return out;
 }

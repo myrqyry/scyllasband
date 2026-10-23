@@ -98,6 +98,17 @@ void context_suite(const Json& fixture) {
 }
 
 void delivery_suite(const Json& fixture) {
+    {
+        Delivery default_range = Delivery::parse("energy=4,tension=0");
+        expect(default_range.axes[0].value() == 2.3 && default_range.axes[1].value() == 1.0, "default clamp unchanged");
+        Delivery wide = Delivery::parse("range=expanded,energy=4,tension=0");
+        expect(wide.axes[0].value() == 4.0 && wide.axes[1].value() == 0.0, "native expanded range");
+        expect(Delivery::parse(wide.spec().c_str()).axes[0].value() == 4.0, "expanded range survives serializing delivery spec");
+        bool rejected = false;
+        try { Delivery::parse("range=weird,energy=4"); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        expect(rejected, "reject unsupported range mode");
+    }
     for (const Json& c : fixture.get("cases").elements()) {
         const Json& spec = c.get("spec");
         const std::string text = spec.str();
@@ -184,7 +195,8 @@ void unicode_suite(const Json& fixture) {
 // frames * 512 - 256 samples of 0.1.
 class FakeGraph : public Graph {
 public:
-    FakeGraph(std::string name, float frames_per_phone, const Json& tokenizer) : name_(std::move(name)), frames_per_phone_(frames_per_phone) {
+    FakeGraph(std::string name, float frames_per_phone, const Json& tokenizer, std::shared_ptr<int> vector_calls = nullptr)
+        : name_(std::move(name)), frames_per_phone_(frames_per_phone), vector_calls_(std::move(vector_calls)) {
         for (const auto& [symbol, id] : tokenizer.get("text_symbols").items()) text_[id.integer()] = symbol;
         for (const auto& [id, symbol] : tokenizer.get("phoneme_symbols").items()) phonemes_[symbol.str()] = std::stoll(id);
     }
@@ -197,6 +209,7 @@ public:
         if (name_ == "duration_predictor") return GraphOutput{first.shape, std::vector<float>(count, frames_per_phone_)};
         if (name_ == "vector_context_encoder") return GraphOutput{{1, 512}, std::vector<float>(512, 0.0f)};
         if (name_.rfind("vector_estimator", 0) == 0) {
+            if (vector_calls_) ++*vector_calls_;
             const float* x = static_cast<const float*>(first.data);
             GraphOutput out{first.shape, std::vector<float>(count)};
             for (std::size_t i = 0; i < count; ++i) out.values[i] = -x[i];
@@ -229,21 +242,24 @@ private:
 
     std::string name_;
     float frames_per_phone_;
+    std::shared_ptr<int> vector_calls_;
     std::map<int64_t, std::string> text_;
     std::map<std::string, int64_t> phonemes_;
 };
 
 class FakeBackend : public Backend {
 public:
-    FakeBackend(float frames_per_phone, Json tokenizer) : frames_per_phone_(frames_per_phone), tokenizer_(std::move(tokenizer)) {}
+    FakeBackend(float frames_per_phone, Json tokenizer, std::shared_ptr<int> vector_calls = nullptr)
+        : frames_per_phone_(frames_per_phone), tokenizer_(std::move(tokenizer)), vector_calls_(std::move(vector_calls)) {}
     const char* name() const override { return "onnx"; }
     std::unique_ptr<Graph> open(const std::string& component, const Json&) override {
-        return std::make_unique<FakeGraph>(component, frames_per_phone_, tokenizer_);
+        return std::make_unique<FakeGraph>(component, frames_per_phone_, tokenizer_, vector_calls_);
     }
 
 private:
     float frames_per_phone_;
     Json tokenizer_;
+    std::shared_ptr<int> vector_calls_;
 };
 
 // The fake bundle's files, written to a temporary directory for the engine to load.
@@ -336,6 +352,26 @@ void targets_suite(const Json& fixture) {
         } catch (const std::exception& error) {
             expect(false, name + ": " + error.what());
             continue;
+        }
+        // Both new solvers must exercise every unfused estimator stage.
+        // A higher-order algorithm is not equivalent to the old Euler fallback.
+        if (c.get("name").str() == streams.get("cases")[0].get("name").str()) {
+            for (const auto& [solver, evaluations] : std::vector<std::pair<std::string, int>>{
+                     {"euler", 2}, {"heun", 4}, {"midpoint", 4}, {"rk4", 8}}) {
+                auto count = std::make_shared<int>(0);
+                Engine separate(backend, std::make_unique<FakeBackend>(
+                    static_cast<float>(c.get("frames_per_phone").num()), tokenizer, count));
+                SynthesisOptions sample = options;
+                sample.sampler = solver;
+                sample.steps = 2;
+                int outputs = 0;
+                synthesize_plan_stream(separate, plan, sample, [&](const StreamEvent& event) {
+                    if (event.type == StreamEvent::kAudio) ++outputs;
+                    return true;
+                });
+                expect(*count == outputs * evaluations, "solver " + solver + " evaluation count " +
+                       std::to_string(*count) + " expected " + std::to_string(outputs * evaluations));
+            }
         }
         const auto& want = c.get("targets").elements();
         expect(spoken.size() == want.size(), name + ": " + std::to_string(spoken.size()) + " targets, expected " + std::to_string(want.size()));

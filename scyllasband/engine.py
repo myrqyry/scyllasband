@@ -233,17 +233,32 @@ class Engine:
             rng = rng if rng is not None else np.random.default_rng()
             noise = rng.standard_normal((self.latent_dim, length)).astype(np.float32) * float(noise_scale)
         x[0, :, :length] = noise
-        heun = str(sampler).lower() == "heun"
-        fused = self.flow_graphs.get(frames) if (str(sampler).lower(), int(steps)) == self.fused_flow else None
+        sampler_name = str(sampler).lower()
+        if sampler_name not in ("euler", "heun", "midpoint", "rk4") or int(steps) <= 0:
+            raise ValueError("sampler must be euler, heun, midpoint or rk4 with positive steps")
+        fused = self.flow_graphs.get(frames) if (sampler_name, int(steps)) == self.fused_flow else None
         if fused is not None:
             x = self._run(fused, noise=x, **feeds)
+        dt = 1.0 / int(steps)
+        time = lambda t: np.array([t], dtype=np.float32)
+        def velocity(state, at):
+            return self._run(vector_name, noise=state, time=time(at), **feeds)
         for step in range(0 if fused is not None else int(steps)):
-            a = self._run(vector_name, noise=x, time=np.array([step / steps], np.float32), **feeds)
-            if heun:
-                b = self._run(vector_name, noise=x + a / steps, time=np.array([(step + 1) / steps], np.float32), **feeds)
-                x = x + (a + b) / (2 * steps)
+            t0 = step * dt
+            k1 = velocity(x, t0)
+            if sampler_name == "euler":
+                x = x + dt * k1
+            elif sampler_name == "heun":
+                k2 = velocity((x + dt * k1) * mask[:, None, :], t0 + dt)
+                x = x + 0.5 * dt * (k1 + k2)
+            elif sampler_name == "midpoint":
+                kmid = velocity((x + 0.5 * dt * k1) * mask[:, None, :], t0 + 0.5 * dt)
+                x = x + dt * kmid
             else:
-                x = x + a / steps
+                k2 = velocity((x + 0.5 * dt * k1) * mask[:, None, :], t0 + 0.5 * dt)
+                k3 = velocity((x + 0.5 * dt * k2) * mask[:, None, :], t0 + 0.5 * dt)
+                k4 = velocity((x + dt * k3) * mask[:, None, :], t0 + dt)
+                x = x + (dt / 6.0) * (k1 + 2 * k2 + 2 * k3 + k4)
             x = x * mask[:, None, :]
         metadata = dict(phones=sentence.phones, durations=durations, latent_frames=length, bucket=frames, steps=int(steps), sampler=sampler,
                         fused_flow=fused is not None,

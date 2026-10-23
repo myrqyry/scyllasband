@@ -50,8 +50,17 @@ typedef enum {
 typedef enum {
     SCYLLASBAND_SAMPLER_DEFAULT = 0,  /* the bundle default (Euler for the released bundles) */
     SCYLLASBAND_SAMPLER_HEUN = 1,
-    SCYLLASBAND_SAMPLER_EULER = 2
+    SCYLLASBAND_SAMPLER_EULER = 2,
+    SCYLLASBAND_SAMPLER_MIDPOINT = 3,
+    SCYLLASBAND_SAMPLER_RK4 = 4
 } ScyllasBandSampler;
+
+typedef enum {
+    SCYLLASBAND_QUALITY_STANDARD = 0,
+    SCYLLASBAND_QUALITY_DRAFT = 1,
+    SCYLLASBAND_QUALITY_HIGH = 2,
+    SCYLLASBAND_QUALITY_ULTRA = 3
+} ScyllasBandQuality;
 
 typedef struct {
     const char* bundle_dir;               /* directory holding manifest.json */
@@ -110,6 +119,10 @@ SCYLLASBAND_API const char* scyllasband_last_error(void);
 
 /* Fills the defaults: speed 1, steps 0, default sampler, no seed, temperature 1, normalize_text 1. */
 SCYLLASBAND_API void scyllasband_request_init(ScyllasBandRequest* request);
+/* Set steps/sampler/temperature on an existing request; callers may override individual
+   fields afterward. No C ABI struct layout change is required. Returns INVALID_ARGUMENT
+   for unsupported tiers or a null request. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_request_set_quality(ScyllasBandRequest* request, ScyllasBandQuality quality);
 
 SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* options, ScyllasBandRuntime** out_runtime);
 SCYLLASBAND_API void scyllasband_runtime_destroy(ScyllasBandRuntime* runtime);

@@ -79,6 +79,8 @@ SynthesisOptions options_from(const ScyllasBandRequest* request) {
         case SCYLLASBAND_SAMPLER_DEFAULT: break;
         case SCYLLASBAND_SAMPLER_HEUN: options.sampler = "heun"; break;
         case SCYLLASBAND_SAMPLER_EULER: options.sampler = "euler"; break;
+        case SCYLLASBAND_SAMPLER_MIDPOINT: options.sampler = "midpoint"; break;
+        case SCYLLASBAND_SAMPLER_RK4: options.sampler = "rk4"; break;
         default: throw std::invalid_argument("Unsupported sampler");
     }
     if (request->has_seed) options.seed = request->seed;
@@ -140,6 +142,36 @@ void scyllasband_request_init(ScyllasBandRequest* request) {
     request->speed = 1.0f;
     request->temperature = 1.0f;
     request->normalize_text = 1;
+}
+
+ScyllasBandStatus scyllasband_request_set_quality(ScyllasBandRequest* request, ScyllasBandQuality quality) {
+    return guarded([&] {
+        require(request != nullptr, "request is required");
+        switch (quality) {
+            case SCYLLASBAND_QUALITY_STANDARD:
+                request->steps = 0;
+                request->sampler = SCYLLASBAND_SAMPLER_DEFAULT;
+                request->temperature = 1.0f;
+                break;
+            case SCYLLASBAND_QUALITY_DRAFT:
+                request->steps = 2;
+                request->sampler = SCYLLASBAND_SAMPLER_EULER;
+                request->temperature = 1.0f;
+                break;
+            case SCYLLASBAND_QUALITY_HIGH:
+                request->steps = 8;
+                request->sampler = SCYLLASBAND_SAMPLER_HEUN;
+                request->temperature = 0.92f;
+                break;
+            case SCYLLASBAND_QUALITY_ULTRA:
+                request->steps = 16;
+                request->sampler = SCYLLASBAND_SAMPLER_RK4;
+                request->temperature = 0.88f;
+                break;
+            default:
+                throw std::invalid_argument("Unknown quality tier");
+        }
+    });
 }
 
 ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* options, ScyllasBandRuntime** out_runtime) {
