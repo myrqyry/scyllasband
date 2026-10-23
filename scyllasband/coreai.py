@@ -12,6 +12,7 @@ import asyncio
 import inspect
 from pathlib import Path
 import threading
+import weakref
 from typing import Any, Callable, Mapping
 
 import numpy as np
@@ -46,9 +47,16 @@ def coreai_session_factory(bundle_dir: Path, *, compute_units: str | Mapping[str
     models: dict[str, Any] = {}
     functions: dict[tuple[str, str], Any] = {}
     lock = threading.Lock()
+    run_lock = threading.Lock()
 
     def call(value: Any) -> Any:
-        return loop.run_until_complete(value) if inspect.isawaitable(value) else value
+        if not inspect.isawaitable(value):
+            return value
+        with run_lock:
+            return loop.run_until_complete(value)
+
+    # Sessions retain call; close the loop only after the last session/factory releases it.
+    weakref.finalize(call, loop.close)
 
     def options(asset: str):
         kind = KINDS[unit_for(asset)]

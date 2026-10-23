@@ -116,8 +116,8 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
     latent_dim_ = static_cast<int>(manifest_.get("audio").get("latent_dim").integer(24));
     latent_hop_ = static_cast<int>(manifest_.get("audio").get("latent_hop_length").integer(512));
     sample_rate_ = static_cast<int>(manifest_.get("audio").get("sample_rate").integer(24000));
-    default_steps_ = static_cast<int>(controls.get("steps").get("default").integer(8));
-    default_sampler_ = controls.get("sampler").get("default").str("heun");
+    default_steps_ = static_cast<int>(controls.get("steps").get("default").integer(4));
+    default_sampler_ = controls.get("sampler").get("default").str("euler");
     for (const Json& b : controls.get("target_buckets").get("buckets").elements()) {
         buckets_.push_back(Bucket{b.get("latent_frames").integer(), b.get("vector_estimator").str(), b.get("vocoder").str(),
                                   b.get("vector_flow").str()});

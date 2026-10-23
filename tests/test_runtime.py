@@ -180,7 +180,41 @@ class ContractTest(unittest.TestCase):
                 validate_bundle_layout(bundle)
 
 
+    def test_apple_optional_components_are_part_of_validated_graph_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = _fake_bundle(Path(tmp), apple=True)
+            validate_bundle_layout(bundle)
+            manifest_file = bundle / "manifest.json"
+            original = json.loads(manifest_file.read_text())
+            for component in ("vector_flow_8", "g2p_16"):
+                manifest = json.loads(json.dumps(original))
+                del manifest["components"][component]
+                manifest_file.write_text(json.dumps(manifest))
+                with self.subTest(component=component), self.assertRaisesRegex(BundleError, component):
+                    validate_bundle_layout(bundle)
+
+    def test_apple_optional_component_input_contract_is_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = _fake_bundle(Path(tmp), apple=True)
+            manifest_file = bundle / "manifest.json"
+            manifest = json.loads(manifest_file.read_text())
+            manifest["components"]["vector_flow_8"]["inputs"].append("time")
+            manifest_file.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(BundleError, "vector_flow_8.*inputs"):
+                validate_bundle_layout(bundle)
+
+
+
 class EngineTest(unittest.TestCase):
+    def test_inverse_phone_map_and_v2_missing_manifest_defaults(self):
+        from scyllasband.runtime import ScyllasBandRuntime
+
+        engine = _fake_engine()
+        self.assertEqual(engine.id_to_phone[engine.phone_to_id["a"]], "a")
+        runtime = ScyllasBandRuntime(engine, bundle_dir=engine.bundle_dir, backend="onnx")
+        self.assertEqual(runtime.default_steps, 4)
+        self.assertEqual(runtime.default_sampler, "euler")
+
     def test_bucket_padding_prefix_and_decode(self):
         engine = _fake_engine()
         sentence = Sentence(phones=["<sil>", "a", "b", "<end_stmt>", "<sil>"], word_starts=[], before_ids=[11, 12], after_ids=[13])

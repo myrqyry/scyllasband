@@ -143,9 +143,9 @@ private:
     int fused_steps_ = 0;
     std::size_t span_width_ = 512, context_phones_ = 180;
     int prefix_frames_ = 96, decode_context_ = 48, latent_dim_ = 24, latent_hop_ = 512, sample_rate_ = 24000;
-    int default_steps_ = 8;
+    int default_steps_ = 4;
     int64_t min_target_frames_ = 64, max_target_frames_ = 420;
-    std::string default_sampler_ = "heun";
+    std::string default_sampler_ = "euler";
     std::unique_ptr<G2P> g2p_;
     std::mutex graphs_mutex_;
     std::map<std::string, std::unique_ptr<Graph>> graphs_;

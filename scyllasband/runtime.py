@@ -55,8 +55,8 @@ class ScyllasBandRuntime:
         self.sample_rate = int(self.manifest["audio"]["sample_rate"])
         self.voices = {v["id"]: VoiceSpec(v["id"], tuple(v["languages"]), v["default_language"]) for v in self.manifest["voices"]}
         controls = self.manifest["controls"]
-        self.default_steps = int(controls.get("steps", {}).get("default", 8))
-        self.default_sampler = str(controls.get("sampler", {}).get("default", "heun"))
+        self.default_steps = int(controls.get("steps", {}).get("default", 4))
+        self.default_sampler = str(controls.get("sampler", {}).get("default", "euler"))
 
     @classmethod
     def from_bundle(cls, bundle_dir: str | Path, *, backend: str | None = None, backends: Sequence[str] | None = None,

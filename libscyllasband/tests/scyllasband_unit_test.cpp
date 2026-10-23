@@ -285,6 +285,24 @@ void targets_suite(const Json& fixture) {
     const Json& streams = fixture.get("streams");
     const FakeBundle bundle(streams.get("bundle"));
     const Json& tokenizer = streams.get("bundle").get("assets/g2p/tokenizer.json");
+    // Regression: an empty plan must be an invalid argument, not an out-of-range
+    // lookup later in the C ABI's plan callback.
+    {
+        BackendOptions backend;
+        backend.bundle_dir = bundle.dir.string();
+        Engine engine(backend, std::make_unique<FakeBackend>(1.0f, tokenizer));
+        expect(engine.default_steps() == 4, "v2 missing-manifest steps fallback");
+        expect(engine.default_sampler() == "euler", "v2 missing-manifest sampler fallback");
+        SynthesisOptions options;
+        options.steps = 1;
+        options.sampler = "heun";
+        try {
+            synthesize_plan_stream(engine, Plan{}, options, [](const StreamEvent&) { return true; });
+            expect(false, "empty plan was accepted");
+        } catch (const std::invalid_argument& error) {
+            expect(std::string(error.what()) == "Nothing to speak: the text has no words", "empty plan invalid-argument error");
+        }
+    }
     for (const Json& c : streams.get("cases").elements()) {
         const std::string name = "stream '" + c.get("name").str() + "'";
         BackendOptions backend;

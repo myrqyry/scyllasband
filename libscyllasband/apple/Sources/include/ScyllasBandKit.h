@@ -69,7 +69,7 @@ typedef NS_ENUM(NSInteger, SBScyllasBandComputeUnit) {
 @property(nonatomic, copy) SBScyllasBandDelivery *delivery;
 /** nil: fresh noise for every request. Sentence i of the plan uses seed + i. */
 @property(nonatomic, copy, nullable) NSNumber *seed;
-/** Flow steps; 0 uses the bundle default (8). */
+/** Flow steps; 0 uses the bundle default (4 Euler steps). */
 @property(nonatomic) NSInteger steps;
 /** Duration scale; 1 is the model's own pace. */
 @property(nonatomic) float speed;

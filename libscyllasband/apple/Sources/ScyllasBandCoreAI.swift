@@ -91,6 +91,18 @@ private func makeArray(_ data: UnsafeRawPointer?, dtype: Int32, shape: [Int], as
     }
 }
 
+/// Ignore arbitrary singleton-axis strides, but never assume padded/non-row-major outputs are contiguous.
+@available(iOS 27.0, macOS 27.0, visionOS 27.0, *)
+private func isRowMajorContiguous(shape: [Int], strides: [Int]) -> Bool {
+    guard shape.count == strides.count else { return false }
+    var expected = 1
+    for axis in shape.indices.reversed() {
+        if shape[axis] > 1 && strides[axis] != expected { return false }
+        expected *= shape[axis]
+    }
+    return true
+}
+
 /// Float32 copy of `array` in row-major order, honouring its strides (Neural Engine outputs can be padded or interleaved).
 @available(iOS 27.0, macOS 27.0, visionOS 27.0, *)
 private func floats(_ array: NDArray) throws -> [Float] {
@@ -98,8 +110,11 @@ private func floats(_ array: NDArray) throws -> [Float] {
         array.view(as: type).withUnsafePointer { pointer, shapeSpan, strideSpan in
             let shape = (0..<shapeSpan.count).map { shapeSpan[$0] }, strides = (0..<strideSpan.count).map { strideSpan[$0] }
             let count = shape.reduce(1, *)
+            guard count > 0 else { return [] }
+            if isRowMajorContiguous(shape: shape, strides: strides) {
+                return UnsafeBufferPointer(start: pointer, count: count).map(convert)
+            }
             var out = [Float](repeating: 0, count: count)
-            guard count > 0 else { return out }
             var index = [Int](repeating: 0, count: shape.count)
             for flat in 0..<count {
                 var offset = 0

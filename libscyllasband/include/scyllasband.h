@@ -68,7 +68,7 @@ typedef struct {
        ranges (energy 1.4-2.3, tension 1.0-2.4, valence 1.4-2.2, assertiveness 1.8-2.4); omitted axes stay neutral. */
     const char* delivery;
     float speed;              /* duration scale; 1.0 = the model's own pace; must be positive */
-    int32_t steps;            /* flow steps; 0 = bundle default (8) */
+    int32_t steps;            /* flow steps; 0 = bundle default (4 Euler steps) */
     ScyllasBandSampler sampler;
     uint64_t seed;            /* sentence i of the plan draws its noise from seed + i */
     int32_t has_seed;         /* 0: fresh random noise */

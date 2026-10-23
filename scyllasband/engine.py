@@ -104,6 +104,7 @@ class Engine:
         assets = self.manifest["assets"]
         vocab = json.loads((self.bundle_dir / assets["phone_vocab"]).read_text(encoding="utf-8"))
         self.phone_to_id: dict[str, int] = {str(k): int(v) for k, v in dict(vocab.get("token_to_id", vocab)).items()}
+        self.id_to_phone: dict[int, str] = {v: k for k, v in self.phone_to_id.items()}
         self.voice_to_id = _index(self.bundle_dir / assets["voice_index"])
         self.language_to_id = _index(self.bundle_dir / assets["language_index"])
         self.bits = modifier_bits(self.phone_to_id)
@@ -272,9 +273,7 @@ class Engine:
         return np.clip(np.pad(audio, (0, length - audio.size)), -1.0, 1.0)
 
     def _id_to_token(self, index: int) -> str:
-        if not hasattr(self, "_tokens"):
-            self._tokens = {v: k for k, v in self.phone_to_id.items()}
-        return self._tokens[int(index)]
+        return self.id_to_phone[int(index)]
 
 
 def _index(path: Path) -> dict[str, int]:

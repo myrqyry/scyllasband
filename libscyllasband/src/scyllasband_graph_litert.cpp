@@ -162,8 +162,13 @@ private:
             std::memcpy(payload, toml.c_str(), toml.size() + 1);
             LiteRtOpaqueOptions cpu = nullptr;
             status = LiteRtCreateOpaqueOptions("xnnpack", payload, [](void* data) { delete[] static_cast<char*>(data); }, &cpu);
-            if (status == kLiteRtStatusOk) status = LiteRtAddOpaqueOptions(options, cpu);
-            else delete[] payload;
+            if (status == kLiteRtStatusOk) {
+                status = LiteRtAddOpaqueOptions(options, cpu);
+                // Successful append transfers ownership; failed append leaves it with us.
+                if (status != kLiteRtStatusOk) LiteRtDestroyOpaqueOptions(cpu);
+            } else {
+                delete[] payload;
+            }
         }
         if (status == kLiteRtStatusOk) status = LiteRtCreateCompiledModel(env_, model_, options, &compiled_);
         LiteRtDestroyOptions(options);
