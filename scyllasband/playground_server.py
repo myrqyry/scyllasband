@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .runtime import ScyllasBandRuntime, SynthesisRequest
+from .viseme_alignment import encode_viseme_alignment
 
 MODEL_DIR = Path(__file__).resolve().parent / "models" / "litert"
 UI_DIR = Path(__file__).resolve().parent.parent / "playground"
@@ -229,12 +230,20 @@ def synthesize(body: SynthPayload):
         start = time.monotonic()
         audio = runtime.synthesize(spec)
         result = pcm_wav(audio.audio, audio.sample_rate)
-        return Response(content=result, media_type="audio/wav", headers={
+        # The phoneme durations belong to exactly this waveform. Keep older
+        # WAV-only clients unchanged; aligned consumers opt in by reading
+        # this compact metadata header, with bounded size and fail-closed checks.
+        alignment = encode_viseme_alignment(audio.metadata.get("chunks", []),
+                                             sample_count=len(audio.audio))
+        headers = {
             "X-Scylla-Seconds": str(round(time.monotonic() - start, 2)),
             "X-Scylla-Steps": str(audio.metadata.get("steps", "")),
             "X-Scylla-Sampler": str(audio.metadata.get("sampler", "")),
             "X-Scylla-Seed": str(body.seed) if body.seed is not None else "random",
-        })
+        }
+        if alignment is not None:
+            headers["X-Scylla-Alignment"] = alignment
+        return Response(content=result, media_type="audio/wav", headers=headers)
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
     finally:
