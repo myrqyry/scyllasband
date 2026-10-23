@@ -18,3 +18,20 @@ Building on the checked-in v2 hardening commit `c2325bd`, this work addresses th
 - New native C ABI quality helper called from Python ctypes against the **actual linked library** and verified for all four tiers and rejected invalid tier.
 
 This source does not prove real model audio improvement or mobile/Apple platform build success. Before presenting any presets as perceptual quality upgrades, compare real synthesized audio across seeds and voices, and validate Apple Core ML/Core AI unfused inputs and all Android/iOS bridge configurations. Existing work remains in the active `~/loam/scyllasband` checkout.
+
+## Mobile bridge continuation — local checkpoint
+
+### Android
+- Added `expandedRange` to the Kotlin delivery data class and `quality` to segment settings. A prefixed `range=expanded,` spec reaches the existing native C ABI's delivery parser. JNI passes the selected tier to `scyllasband_request_set_quality`, preserving any **positive explicit step override**. No new C request struct fields or mobile ABI struct-size mismatch.
+- The Android sample's speaker settings dialog has an opt-in range switch, slider range changes (0–4 or conservative limits) and a compute-preset picker. Quality and range are stored in saved script/settings JSON with legacy defaults. Group-speak tag import accepts `range=expanded` or `range=standard`; regression tests cover both.
+- Android SDK is at `~/Android/Sdk`. The repo pins NDK **29.0.13113456**, but that exact NDK is not installed. For **compile/test validation only**, temporarily used installed **28.2.13676358** and restored the build file afterward. Both `:scyllasband-android:compileDebugKotlin`, `:app:compileDebugKotlin` and both `testDebugUnitTest` tasks passed (Gradle 44 tasks, final run 2 executed / 42 up-to-date). JNI source was syntax-checked with installed NDK 28's aarch64 Android target.
+- **Not proven:** pinned NDK 29 compilation, staging/linking native Android LiteRT shared libraries, building a runnable APK, installing/playing audio on a physical phone.
+
+### Apple (Core ML / Core AI sample)
+- The Swift app provides a toggle for 0–4 delivery sliders and a compute-preset picker. The request bridge forwards `expandedDeliveryRange` through a delivery-string prefix, then sets the C quality helper. Positive `steps` overrides the preset.
+- Newly saved Swift `Codable` properties use optional backing storage with default accessors, so older saved segments lacking those keys remain decodable.
+- **Not proven:** iOS/macOS compilation, storyboard/rendering/runtime tests, device performance, or Core ML/Core AI parity. This development machine does not have Xcode or Swift tooling.
+
+### Other verified paths
+- Python suite: 61 passed, one expected skip when no native library path is configured; 6 additional subtests passed. Native quality ABI regression executes (1 passed plus four tiers) when `SCYLLASBAND_NATIVE_LIBRARY=/tmp/scyllasband-v2-audit-20261023/build-litert/libscyllasband_native.so` is supplied.
+- Native C++ LiteRT build and all 9 CTest suites green. The native request-quality helper was also exercised with the compiled shared library. No publishing, model re-download, system runtime changes, or phone installation performed.

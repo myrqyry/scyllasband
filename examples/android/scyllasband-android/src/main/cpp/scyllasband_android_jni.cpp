@@ -202,6 +202,7 @@ Java_org_scyllasband_android_ScyllasBandNative_synthesizeStreaming(
     jstring language,
     jstring delivery,
     jint steps,
+    jint quality,
     jlong seed,
     jboolean has_seed,
     jobject listener
@@ -245,11 +246,16 @@ Java_org_scyllasband_android_ScyllasBandNative_synthesizeStreaming(
 
     ScyllasBandRequest request;
     scyllasband_request_init(&request);
+    if (scyllasband_request_set_quality(&request, static_cast<ScyllasBandQuality>(quality)) != SCYLLASBAND_OK) {
+        throw_java(environment, last_error_or("Invalid quality preset"));
+        return JNI_FALSE;
+    }
     request.text = text_chars.get();
     request.voice_id = voice_chars.get();
     request.language = language_chars.get();
     request.delivery = delivery_chars.get();
-    request.steps = steps;
+    // A positive explicit step count overrides the selected preset; zero keeps it.
+    if (steps > 0) request.steps = steps;
     request.seed = static_cast<uint64_t>(seed);
     request.has_seed = has_seed == JNI_TRUE ? 1 : 0;
 

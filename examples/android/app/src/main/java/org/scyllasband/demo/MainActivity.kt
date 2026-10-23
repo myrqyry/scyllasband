@@ -22,6 +22,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.scyllasband.android.ScyllasBand
 import org.scyllasband.android.ScyllasBandAccelerator
 import org.scyllasband.android.ScyllasBandDelivery
+import org.scyllasband.android.ScyllasBandQuality
 import org.scyllasband.android.ScyllasBandBundleInfo
 import org.scyllasband.android.ScyllasBandSegmentSettings
 import org.scyllasband.android.ScyllasBandVoice
@@ -250,6 +251,9 @@ class MainActivity : AppCompatActivity() {
         val voiceSpinner = dialogView.findViewById<Spinner>(R.id.voiceSpinner)
         val languageSpinner = dialogView.findViewById<Spinner>(R.id.languageSpinner)
         val deliveryControls = DeliveryControls(dialogView, layoutInflater)
+        val qualitySpinner = dialogView.findViewById<Spinner>(R.id.qualitySpinner)
+        qualitySpinner.adapter = simpleAdapter(ScyllasBandQuality.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercaseChar) })
+        qualitySpinner.setSelection(ScyllasBandQuality.entries.indexOf(initial.quality), false)
 
         val voices = info.voices
         voiceSpinner.adapter = simpleAdapter(voices.map { it.displayName })
@@ -294,6 +298,7 @@ class MainActivity : AppCompatActivity() {
                     voiceId = voice.id,
                     language = voice.languages[languageSpinner.selectedItemPosition],
                     delivery = deliveryControls.delivery,
+                    quality = ScyllasBandQuality.entries[qualitySpinner.selectedItemPosition],
                 )
                 onSave(settings)
                 dialog.dismiss()
@@ -620,6 +625,8 @@ class MainActivity : AppCompatActivity() {
     private fun settingsToJson(settings: ScyllasBandSegmentSettings) = JSONObject()
         .put("voice", settings.voiceId)
         .put("language", settings.language)
+        .put("quality", settings.quality.name)
+        .put("expandedRange", settings.delivery.expandedRange)
         .put(
             "delivery",
             JSONObject()
@@ -634,11 +641,14 @@ class MainActivity : AppCompatActivity() {
         return ScyllasBandSegmentSettings(
             voiceId = value.getString("voice"),
             language = value.getString("language"),
+            quality = ScyllasBandQuality.entries.firstOrNull { it.name == value.optString("quality", "STANDARD") }
+                ?: ScyllasBandQuality.STANDARD,
             delivery = ScyllasBandDelivery(
                 energy = delivery.optDouble("energy", 2.0).toFloat(),
                 tension = delivery.optDouble("tension", 2.0).toFloat(),
                 valence = delivery.optDouble("valence", 2.0).toFloat(),
                 assertiveness = delivery.optDouble("assertiveness", 2.0).toFloat(),
+                expandedRange = value.optBoolean("expandedRange", false),
             ).coerceToUiRange(),
         )
     }

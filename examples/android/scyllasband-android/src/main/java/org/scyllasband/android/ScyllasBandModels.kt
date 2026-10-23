@@ -38,6 +38,7 @@ data class ScyllasBandDelivery(
     val valence: Float = NEUTRAL,
     val assertiveness: Float = NEUTRAL,
     val whisper: Boolean = false,
+    val expandedRange: Boolean = false,
 ) {
     init {
         require(listOf(energy, tension, valence, assertiveness).all { it.isFinite() && it in MIN..MAX }) {
@@ -45,7 +46,7 @@ data class ScyllasBandDelivery(
         }
     }
 
-    fun spec(): String = String.format(
+    fun spec(): String = (if (expandedRange) "range=expanded," else "") + String.format(
         Locale.US,
         "energy=%s,tension=%s,valence=%s,assertiveness=%s",
         format(energy),
@@ -64,10 +65,14 @@ data class ScyllasBandDelivery(
     }
 }
 
+/** Experimental compute-budget presets, not guaranteed audio-quality improvements. */
+enum class ScyllasBandQuality { STANDARD, DRAFT, HIGH, ULTRA }
+
 data class ScyllasBandSegmentSettings(
     val voiceId: String,
     val language: String,
     val delivery: ScyllasBandDelivery = ScyllasBandDelivery(),
+    val quality: ScyllasBandQuality = ScyllasBandQuality.STANDARD,
 ) {
     init {
         require(voiceId.isNotBlank()) { "voiceId must not be blank" }

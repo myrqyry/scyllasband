@@ -71,6 +71,10 @@ typedef NS_ENUM(NSInteger, SBScyllasBandComputeUnit) {
 @property(nonatomic, copy, nullable) NSNumber *seed;
 /** Flow steps; 0 uses the bundle default (4 Euler steps). */
 @property(nonatomic) NSInteger steps;
+/** Apply a compute preset (0 standard, 1 draft, 2 high, 3 ultra). Higher effort is not guaranteed to sound better. */
+@property(nonatomic) NSInteger quality;
+/** Opt into the experimental full 0–4 delivery range without changing the delivery object ABI. */
+@property(nonatomic) BOOL expandedDeliveryRange;
 /** Duration scale; 1 is the model's own pace. */
 @property(nonatomic) float speed;
 @property(nonatomic) BOOL normalizeText;

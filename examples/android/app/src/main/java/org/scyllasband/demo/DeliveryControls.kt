@@ -8,12 +8,14 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import org.scyllasband.android.ScyllasBandDelivery
+import com.google.android.material.switchmaterial.SwitchMaterial
 
 /** The four delivery sliders (0.1 steps, each over its supported range) and the quick presets of the point dialog. */
 class DeliveryControls(root: View, inflater: LayoutInflater) {
-    private class AxisSlider(val bar: SeekBar, val value: TextView, val range: ClosedFloatingPointRange<Float>)
+    private class AxisSlider(val bar: SeekBar, val value: TextView, var range: ClosedFloatingPointRange<Float>)
 
     private val sliders: Map<String, AxisSlider>
+    private val expandSwitch = root.findViewById<SwitchMaterial>(R.id.expandRangeSwitch)
 
     var delivery: ScyllasBandDelivery
         get() = ScyllasBandDelivery(
@@ -21,8 +23,14 @@ class DeliveryControls(root: View, inflater: LayoutInflater) {
             tension = axis("tension"),
             valence = axis("valence"),
             assertiveness = axis("assertiveness"),
+            expandedRange = expandSwitch.isChecked,
         )
         set(value) {
+            expandSwitch.isChecked = value.expandedRange
+            sliders.forEach { (axis, slider) ->
+                slider.range = if (value.expandedRange) 0f..4f else DELIVERY_UI_RANGES.getValue(axis)
+                slider.bar.max = Math.round((slider.range.endInclusive - slider.range.start) * STEPS_PER_UNIT)
+            }
             setAxis("energy", value.energy)
             setAxis("tension", value.tension)
             setAxis("valence", value.valence)
@@ -48,11 +56,14 @@ class DeliveryControls(root: View, inflater: LayoutInflater) {
             panel.addView(row)
             axis to slider
         }
+        expandSwitch.setOnCheckedChangeListener { _, checked ->
+            delivery = delivery.copy(expandedRange = checked)
+        }
         val presetRow = root.findViewById<ViewGroup>(R.id.presetRow)
         DeliveryPreset.entries.forEach { preset ->
             val button = inflater.inflate(R.layout.button_preset, presetRow, false) as Button
             button.setText(preset.titleResource)
-            button.setOnClickListener { delivery = preset.delivery }
+            button.setOnClickListener { delivery = preset.delivery.copy(expandedRange = expandSwitch.isChecked) }
             presetRow.addView(button)
         }
     }

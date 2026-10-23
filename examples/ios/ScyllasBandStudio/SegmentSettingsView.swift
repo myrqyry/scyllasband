@@ -42,13 +42,27 @@ struct SegmentSettingsView: View {
                 }
 
                 Section {
+                    Toggle("Experimental: expand delivery to 0–4", isOn: $settings.delivery.expandRange)
+                        .onChange(of: settings.delivery.expandRange) {
+                            settings.delivery.normalize()
+                        }
                     ForEach(DeliveryAxis.allCases) { axis in
-                        DeliverySlider(axis: axis, value: $settings.delivery[dynamicMember: axis.keyPath])
+                        DeliverySlider(axis: axis, value: $settings.delivery[dynamicMember: axis.keyPath],
+                                       expanded: settings.delivery.expandRange)
                     }
                 } header: {
                     Text("Delivery")
                 } footer: {
-                    Text("2 is neutral. Each slider covers the range the voices render most reliably, which is also the range the runtime keeps any request within. How far a control moves the delivery varies with voice, language, and text, so start near 2 and listen as you move away from it.")
+                    Text("2 is neutral. Expanded values are experimental and can sound unstable. The usual slider limits are safer; listen before assuming extremes sound better.")
+                }
+                Section("Synthesis") {
+                    Picker("Compute preset", selection: $settings.quality) {
+                        ForEach(QualityPreset.allCases) { quality in
+                            Text(quality.title).tag(quality)
+                        }
+                    }
+                    Text("Higher budgets evaluate the model more often, but may not improve perceived speech quality.")
+                        .font(.caption)
                 }
             }
             .navigationTitle("Speaker settings")
@@ -67,7 +81,9 @@ struct SegmentSettingsView: View {
     @ViewBuilder
     private func presetButton(_ preset: DeliveryPreset) -> some View {
         let button = Button {
-            settings.delivery = preset.delivery
+            var updated = preset.delivery
+            updated.expandRange = settings.delivery.expandRange
+            settings.delivery = updated
         } label: {
             Text(preset.title)
                 .frame(maxWidth: .infinity)
@@ -85,6 +101,7 @@ struct SegmentSettingsView: View {
 private struct DeliverySlider: View {
     let axis: DeliveryAxis
     @Binding var value: Float
+    let expanded: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -95,7 +112,7 @@ private struct DeliverySlider: View {
                     .monospacedDigit()
                     .foregroundStyle(value == DeliverySettings.neutralValue ? Color(uiColor: .secondaryLabel) : .accentColor)
             }
-            Slider(value: $value, in: axis.supportedRange, step: 0.1) {
+            Slider(value: $value, in: axis.activeRange(expanded: expanded), step: 0.1) {
                 Text(axis.title)
             }
             HStack {

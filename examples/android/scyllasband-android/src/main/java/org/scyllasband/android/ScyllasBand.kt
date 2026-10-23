@@ -95,6 +95,7 @@ class ScyllasBand private constructor(
             settings.language,
             settings.delivery.spec(),
             steps,
+            settings.quality.ordinal,
             seed ?: 0L,
             seed != null,
             object : ScyllasBandNativeChunkListener {

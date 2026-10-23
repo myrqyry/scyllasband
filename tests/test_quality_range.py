@@ -32,6 +32,12 @@ class RangeQualityTest(unittest.TestCase):
         plan2 = runtime.plan_text("ab ab.", voice_id="scylla", delivery="energy=4", expand_delivery_range=True)
         self.assertEqual(plan2.chunks[0].delivery["energy"], 4)
 
+    def test_old_positional_request_arguments_remain_valid(self):
+        from scyllasband.runtime import SynthesisRequest
+        request = SynthesisRequest("Hello.", "scylla", "en_us", None, 1.25)
+        self.assertEqual(request.speed, 1.25)
+        self.assertEqual(request.quality, "standard")
+
     def test_quality_presets_overrides_and_validation(self):
         engine = _fake_engine()
         runtime = ScyllasBandRuntime(engine, bundle_dir=engine.bundle_dir, backend="onnx")

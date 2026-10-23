@@ -5,6 +5,16 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ScyllasBandDeliveryTest {
+    @org.junit.Test fun expandedRangeIsSerializedWithoutChangingSafeDefault() {
+        val standard = ScyllasBandDelivery(energy = 4f, tension = 0f)
+        org.junit.Assert.assertFalse(standard.spec().contains("range=expanded"))
+        val expanded = standard.copy(expandedRange = true)
+        org.junit.Assert.assertTrue(expanded.spec().startsWith("range=expanded,"))
+        org.junit.Assert.assertTrue(expanded.spec().contains("energy=4"))
+        org.junit.Assert.assertEquals(ScyllasBandQuality.STANDARD,
+            ScyllasBandSegmentSettings("scylla", "en_us").quality)
+    }
+
     @Test
     fun neutralSpecIsAllTwos() {
         assertEquals(

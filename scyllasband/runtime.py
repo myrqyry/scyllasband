@@ -32,14 +32,15 @@ class SynthesisRequest:
     voice_id: str
     language: str | None = None
     delivery: Mapping[str, Any] | str | None = None
-    quality: str = "standard"
-    expand_delivery_range: bool = False
     speed: float = 1.0
     steps: int | None = None          # bundle default (4)
     sampler: str | None = None        # bundle default (euler)
     seed: int | None = None
     temperature: float | None = None
     normalize_text: bool = True
+    # Appended to preserve existing positional SynthesisRequest callers.
+    quality: str = "standard"
+    expand_delivery_range: bool = False
 
 
 @dataclass(frozen=True)

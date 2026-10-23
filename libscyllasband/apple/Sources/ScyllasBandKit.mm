@@ -153,6 +153,8 @@ NSString *format_value(float value) {
     copy.delivery = self.delivery;
     copy.seed = self.seed;
     copy.steps = self.steps;
+    copy.quality = self.quality;
+    copy.expandedDeliveryRange = self.expandedDeliveryRange;
     copy.speed = self.speed;
     copy.normalizeText = self.normalizeText;
     return copy;
@@ -270,15 +272,19 @@ int32_t forward_event(const ScyllasBandEvent *event, void *user_data) {
     if (!(request.speed > 0) || request.steps < 0) {
         return fail(error, SBScyllasBandErrorInvalidArgument, @"Speed must be positive and steps zero or positive.");
     }
-    __attribute__((objc_precise_lifetime)) NSString *delivery = request.delivery.specification;   // its C string is used below
+    __attribute__((objc_precise_lifetime)) NSString *delivery = request.expandedDeliveryRange
+        ? [@"range=expanded," stringByAppendingString:request.delivery.specification]
+        : request.delivery.specification;
     ScyllasBandRequest native;
     scyllasband_request_init(&native);
+    const ScyllasBandStatus presetStatus = scyllasband_request_set_quality(&native, static_cast<ScyllasBandQuality>(request.quality));
+    if (presetStatus != SCYLLASBAND_OK) return fail(error, error_code(presetStatus), last_error_or(@"Invalid quality preset."));
     native.text = request.text.UTF8String;
     native.voice_id = request.voiceIdentifier.UTF8String;
     native.language = request.language.UTF8String;
     native.delivery = delivery.UTF8String;
     native.speed = request.speed;
-    native.steps = static_cast<int32_t>(request.steps);
+    if (request.steps > 0) native.steps = static_cast<int32_t>(request.steps);
     native.normalize_text = request.normalizeText ? 1 : 0;
     if (request.seed != nil) {
         native.seed = request.seed.unsignedLongLongValue;

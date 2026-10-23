@@ -21,6 +21,7 @@ internal object ScyllasBandNative {
         language: String?,
         delivery: String?,
         steps: Int,
+        quality: Int,
         seed: Long,
         hasSeed: Boolean,
         listener: ScyllasBandNativeChunkListener,

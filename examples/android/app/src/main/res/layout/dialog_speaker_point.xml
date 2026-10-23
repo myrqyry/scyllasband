@@ -56,6 +56,23 @@
                 android:orientation="horizontal" />
         </HorizontalScrollView>
 
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/expandRangeSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Experimental: expand delivery sliders to 0–4" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:labelFor="@id/qualitySpinner"
+            android:text="Synthesis compute preset"
+            android:textStyle="bold" />
+        <Spinner
+            android:id="@+id/qualitySpinner"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
         <LinearLayout
             android:id="@+id/sliderPanel"
             android:layout_width="match_parent"
