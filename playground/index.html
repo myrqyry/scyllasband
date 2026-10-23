@@ -28,7 +28,11 @@
           <option value="ultra">Ultra · 16 RK4</option>
         </select></div>
       </div>
-      <p class="hint">Higher compute uses more model evaluations. Better sound is not guaranteed.</p>
+      <div class="fields">
+        <div><label for="language">Language</label><select id="language"><option value="">Voice default</option></select></div>
+        <div><label for="temperature">Noise temperature</label><input id="temperature" type="number" min="0" max="2" step="0.05" placeholder="Use quality preset"></div>
+      </div>
+      <p class="hint">Higher compute uses more model evaluations. Better sound is not guaranteed. Leave temperature blank to use the preset value.</p>
 
       <div class="section-head delivery-head"><span class="eyebrow">02 / DELIVERY</span><label class="toggle"><input id="expanded" type="checkbox"><span>Explore full 0–4 range</span></label></div>
       <div id="presets" class="presets" aria-label="Delivery starting points">

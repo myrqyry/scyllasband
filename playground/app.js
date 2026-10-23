@@ -11,6 +11,16 @@ const presets = {
 };
 let clips = [];
 let rvcModels = [];
+let voiceCatalog = [];
+function updateLanguages(){
+  const info=voiceCatalog.find(v=>v.id===$('voice').value);
+  const field=$('language');
+  field.replaceChildren();
+  const auto=element('option','','Voice default'+(info?' · '+info.default_language:''));auto.value='';field.append(auto);
+  for(const language of info?.languages||[]){const opt=element('option','',language);opt.value=language;field.append(opt);}
+}
+$('voice').addEventListener('change', updateLanguages);
+
 
 function notice(message, warning=false) {
   $('actionStatus').textContent = message;
@@ -86,7 +96,9 @@ function renderClips() {
     box.append(element('div','clip-title',(index+1)+'. '+clip.text));
     box.append(element('div','clip-desc',
       clip.voice+' · '+clip.quality+' · '+clip.sampler+' / '+clip.steps+' steps · seed '+clip.seed+
-      (clip.expanded?' · expanded':' · standard')+' · '+fmt(clip.delivery)+' · '+clip.seconds+'s'));
+      (clip.expanded?' · expanded':' · standard')+' · '+clip.language+
+      (clip.temperature===undefined?'':' · noise '+clip.temperature.toFixed(2))+
+      ' · '+fmt(clip.delivery)+' · '+clip.seconds+'s'));
     const audios=element('div','clip-audios');
     const raw=element('div');
     raw.append(element('p','audio-label','Original · Scylla'));
@@ -149,6 +161,8 @@ $('studio').addEventListener('submit',async event=>{
     text,voice:$('voice').value,quality:$('quality').value,expanded:$('expanded').checked,
     delivery:axes(),speed:Number($('speed').value)
   };
+  if ($('language').value) body.language=$('language').value;
+  if ($('temperature').value) body.temperature=Number($('temperature').value);
   if($('seed').value)body.seed=Number($('seed').value);
   if($('sampler').value)body.sampler=$('sampler').value;
   if($('steps').value)body.steps=Number($('steps').value);
@@ -159,6 +173,7 @@ $('studio').addEventListener('submit',async event=>{
     if (!raw.size)throw Error('Scylla returned empty audio');
     const clip={
       raw,text,voice:body.voice,quality:body.quality,expanded:body.expanded,delivery:body.delivery,
+      temperature:body.temperature,language:body.language||'default',
       sampler:reply.headers.get('x-scylla-sampler')||body.sampler||'euler',
       steps:reply.headers.get('x-scylla-steps')||body.steps||'4',
       seed:reply.headers.get('x-scylla-seed')||'random',
@@ -175,12 +190,14 @@ async function ready() {
     const reply=await fetch('/api/status',{cache:'no-store'});
     if(!reply.ok)throw Error('PC synthesizer unavailable');
     const state=await reply.json();
+    voiceCatalog=state.voices;
     const select=$('voice');
     select.replaceChildren();
     for(const v of state.voices) {
       const o=element('option','',''+v.id);o.value=v.id;select.append(o);
     }
     select.value=state.voices.some(v=>v.id==='scylla')?'scylla':state.voices[0]?.id;
+    updateLanguages();
     rvcModels=state.rvc_models||[];
     const model=$('rvcModel');model.replaceChildren();
     if(rvcModels.length){

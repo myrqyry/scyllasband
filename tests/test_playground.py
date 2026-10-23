@@ -23,6 +23,13 @@ class PlaygroundContractTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 SynthPayload(**bad)
 
+    def test_language_and_temperature_settings_reach_backend_contract(self):
+        options = SynthPayload(text="Hello.", voice="scylla", language="en_us", temperature=0.75)
+        self.assertEqual(options.language, "en_us")
+        self.assertEqual(options.temperature, 0.75)
+        with self.assertRaises(ValueError):
+            SynthPayload(text="Hello.", temperature=3.1)
+
     def test_wav_rejects_unsafe_uploads(self):
         raw = sample_wav()
         self.assertEqual(parse_rvc_wav(raw), raw)

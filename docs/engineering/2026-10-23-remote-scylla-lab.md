@@ -30,3 +30,20 @@ Let the user audition experimental Scylla's Band v2 delivery and sampling settin
 If unavailable: (1) connect Tailscale on Pixel; (2) ensure yuzu-mint is online; (3) `systemctl --user status scyllasband-lab.service`; (4) `tailscale serve status` must include 8446 (do not reset other mappings); (5) locally `curl http://127.0.0.1:4336/api/status`. Restart only this user unit if code changed. To remove just the exposure: `tailscale serve --https=8446 off`. The workbench can run locally without any tailnet exposure.
 
 Do not push, release, install or restart Aster, ComfyUI, Voxa, or unrelated services for this test workbench.
+
+## 2026-10-23 UI/settings audit continuation
+
+- Audited the phone Lab against the v2 `SynthesisRequest` contract. Its
+  delivery axes, opt-in expanded flag, quality tier, explicit solver/step
+  overrides, speed, optional seed, Voxa model and transposition were already
+  passed to actual synthesis/conversion. It **had not exposed** optional
+  `language` and `temperature` inputs, even though the backend accepted
+  them. Both controls are now surfaced: languages follow the selected voice's
+  real manifest entries; blank means voice default, and blank temperature
+  means the selected compute preset's value.
+- Added a bounded model-validation regression for temperature/language. This
+  is an interface-completeness change, not a claim of better acoustic quality.
+- Aster's **normal speech interface** is a separate route. Its new optional
+  controls were integrated in `~/loam/aster` commit `afa1048` and still
+  default to original standard/conservative behavior. Setting a preference
+  in the Lab does **not** automatically change Aster's chat speech preferences.
