@@ -49,3 +49,23 @@ audio{width:100%;height:39px}
 .clip-controls button:disabled{opacity:.45}.clip-msg{color:#bdcbbf;font-size:.75rem;margin-top:8px}
 footer{text-align:center;color:#829a8e;font-size:.71rem;line-height:1.6;padding:10px}
 @media(max-width:600px){.shell{padding:12px 13px 45px}.panel{padding:16px;border-radius:14px}.axes{grid-template-columns:1fr;gap:14px}.clip-audios{grid-template-columns:1fr}.fields{gap:10px}.rvc-controls .fields{grid-template-columns:1fr}}
+
+
+/* Explicit per-axis Auto, independently from numeric neutral 2.0 */
+.axis-head{align-items:center;gap:7px}
+.axis-head>label:first-child{margin:0;margin-right:auto}
+.auto-axis{display:inline-flex;align-items:center;gap:4px;font-weight:500;color:#b4c8bd;font-size:.75rem;margin:0}
+.auto-axis input{accent-color:#d8b995;width:15px;height:15px;margin:0}
+.axis input[type=range]:disabled{opacity:.32}
+.axis-head output{min-width:37px;text-align:right}
+.compare-action{display:flex;align-items:end}.compare-action>.primary{margin:0;min-height:45px}
+.comparison{margin-top:12px}
+.compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.compare-take{padding:14px;border:1px solid #526e60;border-radius:12px;background:#132020}
+.compare-take h3{font-size:.89rem;margin:0 0 9px}
+.compare-take p{font-size:.76rem;color:#b7c7bb;line-height:1.5;margin:8px 0 0}
+.compare-commands{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}
+.compare-commands button{background:#283a33;color:#e3ebe1;border:1px solid #768978;border-radius:9px;padding:10px 12px}
+.compare-commands button:disabled{opacity:.45}
+.compare-hint{font-size:.79rem;color:#a9bfb0;margin:14px 0;line-height:1.5}
+@media(max-width:600px){.compare-grid{grid-template-columns:1fr}}

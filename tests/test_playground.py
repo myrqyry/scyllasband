@@ -30,6 +30,20 @@ class PlaygroundContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             SynthPayload(text="Hello.", temperature=3.1)
 
+    def test_per_axis_auto_is_not_coerced_to_neutral(self):
+        from scyllasband.delivery import delivery_tensors
+        fields = {"energy": None, "tension": 2.0, "valence": None, "assertiveness": 2.1}
+        value = SynthPayload(text="An intentional pause.", voice="scylla", delivery=fields)
+        values, present, resolved = delivery_tensors(value.delivery)
+        self.assertIsNone(resolved["energy"])
+        self.assertIsNone(resolved["valence"])
+        self.assertFalse(bool(present[0, 0]))
+        self.assertFalse(bool(present[0, 2]))
+        self.assertTrue(bool(present[0, 1]))
+        self.assertTrue(bool(present[0, 3]))
+        with self.assertRaises(ValueError):
+            SynthPayload(text="Bad.", delivery={"energy": None, "tension": None, "valence": None, "assertiveness": None, "mystery": 2.0})
+
     def test_wav_rejects_unsafe_uploads(self):
         raw = sample_wav()
         self.assertEqual(parse_rvc_wav(raw), raw)

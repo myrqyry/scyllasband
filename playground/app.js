@@ -1,3 +1,4 @@
+import {buildQualityPair, comparisonSummary} from './comparison.mjs';
 /* Scylla Lab uses actual loopback CPU inference and operator-listed local Voxa models.
    The browser keeps no remote history: its WAV object URLs live only for this session. */
 const $ = (id) => document.getElementById(id);
@@ -12,6 +13,9 @@ const presets = {
 let clips = [];
 let rvcModels = [];
 let voiceCatalog = [];
+let currentComparison = null;
+let generating = false;
+
 function updateLanguages(){
   const info=voiceCatalog.find(v=>v.id===$('voice').value);
   const field=$('language');
@@ -27,14 +31,22 @@ function notice(message, warning=false) {
   $('actionStatus').style.color = warning ? '#ecb2a7' : '#aac1b5';
 }
 function axes() {
-  return Object.fromEntries(Object.keys(ranges).map(axis => [axis,Number($(axis).value)]));
+  return Object.fromEntries(Object.keys(ranges).map(axis => [
+    axis,$(axis+'-auto').checked?null:Number($(axis).value)
+  ]));
 }
-function paintAxes() {
-  for (const axis of Object.keys(ranges)) $(axis+'-value').value = Number($(axis).value).toFixed(1);
+function updateAutos() {
+  for(const axis of Object.keys(ranges)) {
+    const active=$(axis+'-auto').checked;
+    $(axis).disabled=active;
+    $(axis+'-value').value=active?'Auto':Number($(axis).value).toFixed(1);
+  }
 }
+function paintAxes() {updateAutos();}
 function applyPreset(name) {
   Object.keys(ranges).forEach((axis,i) => {
     const slider = $(axis);
+    $(axis+'-auto').checked=false;
     slider.value = String(Math.min(Number(slider.max),Math.max(Number(slider.min),presets[name][i])));
   });
   paintAxes();
@@ -58,6 +70,11 @@ Object.keys(ranges).forEach(axis => $(axis).addEventListener('input',() => {
 }));
 document.querySelectorAll('[data-preset]').forEach(el => el.addEventListener('click',() => applyPreset(el.dataset.preset)));
 $('expanded').addEventListener('change',updateRange);
+for(const axis of Object.keys(ranges))
+  $(axis+'-auto').addEventListener('change',()=>{
+    updateAutos();
+    document.querySelectorAll('[data-preset]').forEach(el=>el.classList.remove('active'));
+  });
 $('transpose').addEventListener('input',() => {
   const n=Number($('transpose').value);
   $('transpose-value').value=(n>=0?'+':'')+n+' st';
@@ -86,7 +103,7 @@ function audioPlayer(blob) {
 function download(url,name) {
   const link=element('a');link.href=url;link.download=name;link.click();
 }
-function fmt(value){return Object.entries(value).map(([key,n])=>key[0].toUpperCase()+':'+n.toFixed(1)).join(' · ');}
+function fmt(value){return Object.entries(value).map(([key,n])=>key[0].toUpperCase()+':'+(n===null?'Auto':n.toFixed(1))).join(' · ');}
 function renderClips() {
   clips.forEach(release);
   const output=$('clips');output.replaceChildren();
@@ -153,20 +170,145 @@ async function convertClip(clip) {
     clip.error=error.message;notice('RVC failed. Your raw Scylla clip is still safe.',true);
   } finally {clip.converting=false;release(clip);renderClips();}
 }
-$('studio').addEventListener('submit',async event=>{
-  event.preventDefault();
+function snapshotForm(){
   const text=$('text').value.trim();
-  if(!text){notice('Enter a line to speak.',true);return;}
   const body={
     text,voice:$('voice').value,quality:$('quality').value,expanded:$('expanded').checked,
     delivery:axes(),speed:Number($('speed').value)
   };
-  if ($('language').value) body.language=$('language').value;
-  if ($('temperature').value) body.temperature=Number($('temperature').value);
-  if($('seed').value)body.seed=Number($('seed').value);
+  if($('language').value)body.language=$('language').value;
+  if($('temperature').value!=='')body.temperature=Number($('temperature').value);
+  if($('seed').value!=='')body.seed=Number($('seed').value);
   if($('sampler').value)body.sampler=$('sampler').value;
-  if($('steps').value)body.steps=Number($('steps').value);
-  const start=performance.now();$('generate').disabled=true;notice('Synthesizing on your PC…');
+  if($('steps').value!=='')body.steps=Number($('steps').value);
+  return body;
+}
+function setGenerating(active) {
+  generating=active;
+  $('generate').disabled=active;
+  $('compare').disabled=active;
+  $('clear').disabled=active;
+}
+function releaseComparison() {
+  if (!currentComparison) return;
+  for(const take of currentComparison.takes)
+    if(take.url){URL.revokeObjectURL(take.url);take.url=null;}
+  currentComparison=null;
+}
+function renderComparison(){
+  const output=$('comparison');output.replaceChildren();
+  const current=currentComparison;
+  if(!current)return;
+  const headline=element('p','compare-hint',
+    current.revealed?'Revealed · both takes used seed '+current.seed+
+      ' and noise '+current.temperature+'.':
+      'Blind comparison · both takes use the same seed and temperature. Pick which sounds better before revealing.');
+  output.append(headline);
+  const grid=element('div','compare-grid');
+  for(const [index,take] of current.takes.entries()){
+    const card=element('section','compare-take');
+    card.append(element('h3','', 'Take '+(index===0?'A':'B')));
+    if(take.url)URL.revokeObjectURL(take.url);
+    const audio=audioPlayer(take.blob);take.url=audio.url;card.append(audio.audio);
+    if(current.revealed){
+      card.append(element('p','',take.quality+' · '+comparisonSummary(take.quality)+' · '+take.seconds+'s to generate'));
+    }
+    grid.append(card);
+  }
+  output.append(grid);
+  const actions=element('div','compare-commands');
+  if(!current.revealed){
+    for(const index of [0,1]){
+      const label=index===0?'A':'B';
+      const choice=element('button','', 'Prefer '+label);
+      choice.addEventListener('click',()=>{
+        current.choice=label;
+        current.revealed=true;
+        renderComparison();
+      });
+      actions.append(choice);
+    }
+    const reveal=element('button','','Reveal without voting');
+    reveal.addEventListener('click',()=>{current.revealed=true;renderComparison();});
+    actions.append(reveal);
+  }else{
+    output.append(element('p','compare-hint',current.choice
+      ? 'You preferred '+current.choice+'. This is one listening impression, not a controlled quality score.'
+      : 'No preference recorded. Listen again with the presets revealed.'));
+    const keep=element('button','','Keep both for RVC / downloads');
+    keep.addEventListener('click',()=>{
+      const pair=current.takes.map(take=>({
+        raw:take.blob,text:current.text,voice:current.voice,quality:take.quality,
+        expanded:current.expanded,delivery:{...current.delivery},temperature:current.temperature,
+        language:current.language, sampler:take.sampler,steps:take.steps,
+        seed:String(current.seed),seconds:take.seconds
+      }));
+      clips.unshift(...pair);
+      for(const old of clips.splice(5))release(old);
+      releaseComparison();renderComparison();renderClips();
+      notice('Both takes are in Recordings. You can convert either one through RVC.');
+    });
+    actions.append(keep);
+  }
+  output.append(actions);
+}
+$('compare').addEventListener('click',async()=>{
+  if(generating)return;
+  let base=snapshotForm();
+  if(!base.text){notice('Enter a line to compare.',true);return;}
+  if(base.quality===$('compareQuality').value){
+    notice('Choose different presets for the comparison.',true);return;
+  }
+  const generated=[];
+  setGenerating(true);
+  releaseComparison();renderComparison();
+  try {
+    const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+    const [a,b]=buildQualityPair(base,$('compareQuality').value,seed);
+    for(const [index,body] of [a,b].entries()){
+      notice('Generating comparison take '+(index+1)+' of 2 · '+body.quality+'…');
+      const started=performance.now();
+      const reply=await api('/api/synthesize',body);
+      const blob=await reply.blob();
+      if(!blob.size)throw Error('Received empty audio');
+      generated.push({
+        blob,quality:body.quality,
+        sampler:reply.headers.get('x-scylla-sampler')||'unknown',
+        steps:reply.headers.get('x-scylla-steps')||'unknown',
+        seconds:(Math.round((performance.now()-started)/1000*10)/10).toFixed(1),
+        url:null
+      });
+    }
+    // Use OS randomness so "A" does not always mean the current quality preset.
+    const reverse=(crypto.getRandomValues(new Uint32Array(1))[0]&1)===1;
+    currentComparison={
+      takes:reverse?generated.reverse():generated,seed:a.seed,temperature:a.temperature,
+      text:a.text,voice:a.voice,language:a.language||'default',delivery:{...a.delivery},
+      expanded:a.expanded,choice:null,revealed:false
+    };
+    renderComparison();
+    notice('Both takes are ready. Listen without labels, pick A or B, then reveal.');
+  }catch(error){
+    if(generated.length) {
+      const solo=generated[0];
+      clips.unshift({
+        raw:solo.blob,text:base.text,voice:base.voice,quality:solo.quality,
+        expanded:base.expanded,delivery:{...base.delivery},temperature:base.temperature??1,
+        language:base.language||'default',sampler:solo.sampler,steps:solo.steps,
+        seed:String(base.seed??'random'),seconds:solo.seconds
+      });
+      for(const old of clips.splice(5))release(old);
+      renderClips();
+      notice('Second take failed: '+error.message+'. The first is safe in Recordings.',true);
+    }else notice('Comparison failed: '+error.message,true);
+  }finally{setGenerating(false);}
+});
+$('studio').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(generating)return;
+  const body=snapshotForm();
+  if(!body.text){notice('Enter a line to speak.',true);return;}
+  const start=performance.now();setGenerating(true);notice('Synthesizing on your PC…');
   try {
     const reply=await api('/api/synthesize',body);
     const raw=await reply.blob();
@@ -182,9 +324,9 @@ $('studio').addEventListener('submit',async event=>{
     clips.unshift(clip);for(const old of clips.splice(5))release(old);
     renderClips();notice('Ready to listen. You can keep tuning and make another take.');
   }catch(error){notice(error.message,true)}
-  finally{$('generate').disabled=false;}
+  finally{setGenerating(false);}
 });
-$('clear').addEventListener('click',()=>{clips.forEach(release);clips=[];renderClips();notice('Session clips cleared from this browser.');});
+$('clear').addEventListener('click',()=>{if(generating)return;clips.forEach(release);clips=[];releaseComparison();renderComparison();renderClips();notice('Session clips cleared from this browser.');});
 async function ready() {
   try {
     const reply=await fetch('/api/status',{cache:'no-store'});

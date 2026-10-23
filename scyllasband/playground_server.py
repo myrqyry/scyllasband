@@ -92,7 +92,7 @@ class SynthPayload(BaseModel):
     text: str = Field(min_length=1, max_length=500)
     voice: str = Field(default="scylla", min_length=1, max_length=40)
     language: str | None = None
-    delivery: dict[str, float] = Field(default_factory=lambda: {
+    delivery: dict[str, float | None] = Field(default_factory=lambda: {
         "energy": 2.0, "tension": 2.0, "valence": 2.0, "assertiveness": 2.0})
     expanded: bool = False
     quality: str = Field(default="standard")
@@ -125,10 +125,12 @@ class SynthPayload(BaseModel):
 
     @field_validator("delivery")
     @classmethod
-    def valid_delivery(cls, value: dict[str, float]) -> dict[str, float]:
+    def valid_delivery(cls, value: dict[str, float | None]) -> dict[str, float | None]:
         expected = {"energy", "tension", "valence", "assertiveness"}
-        if set(value) != expected or any(not np.isfinite(v) or not 0 <= v <= 4 for v in value.values()):
-            raise ValueError("Specify the four 0–4 delivery axes")
+        if set(value) != expected or any(
+            v is not None and (not np.isfinite(v) or not 0 <= v <= 4) for v in value.values()
+        ):
+            raise ValueError("Specify the four 0–4 delivery axes or null for Auto")
         return value
 
 
@@ -190,6 +192,10 @@ def style():
 @app.get("/app.js")
 def script():
     return FileResponse(UI_DIR / "app.js", media_type="text/javascript")
+
+@app.get("/comparison.mjs")
+def comparison_script():
+    return FileResponse(UI_DIR / "comparison.mjs", media_type="text/javascript")
 
 
 @app.get("/api/status")

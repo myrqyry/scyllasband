@@ -43,10 +43,10 @@
         <button type="button" data-preset="wistful" class="chip">Wistful</button>
       </div>
       <div class="axes">
-        <div class="axis"><div class="axis-head"><label for="energy">Energy</label><output for="energy" id="energy-value">2.0</output></div><input type="range" id="energy" min="1.4" max="2.3" step="0.1" value="2"><div class="ends"><span>restrained</span><span>projected</span></div></div>
-        <div class="axis"><div class="axis-head"><label for="tension">Tension</label><output for="tension" id="tension-value">2.0</output></div><input type="range" id="tension" min="1" max="2.4" step="0.1" value="2"><div class="ends"><span>loose</span><span>tight</span></div></div>
-        <div class="axis"><div class="axis-head"><label for="valence">Valence</label><output for="valence" id="valence-value">2.0</output></div><input type="range" id="valence" min="1.4" max="2.2" step="0.1" value="2"><div class="ends"><span>somber</span><span>bright</span></div></div>
-        <div class="axis"><div class="axis-head"><label for="assertiveness">Assertiveness</label><output for="assertiveness" id="assertiveness-value">2.0</output></div><input type="range" id="assertiveness" min="1.8" max="2.4" step="0.1" value="2"><div class="ends"><span>hesitant</span><span>forceful</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="energy">Energy</label><label class="auto-axis" for="energy-auto"><input id="energy-auto" type="checkbox"> Auto</label><output for="energy" id="energy-value">2.0</output></div><input type="range" id="energy" min="1.4" max="2.3" step="0.1" value="2"><div class="ends"><span>restrained</span><span>projected</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="tension">Tension</label><label class="auto-axis" for="tension-auto"><input id="tension-auto" type="checkbox"> Auto</label><output for="tension" id="tension-value">2.0</output></div><input type="range" id="tension" min="1" max="2.4" step="0.1" value="2"><div class="ends"><span>loose</span><span>tight</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="valence">Valence</label><label class="auto-axis" for="valence-auto"><input id="valence-auto" type="checkbox"> Auto</label><output for="valence" id="valence-value">2.0</output></div><input type="range" id="valence" min="1.4" max="2.2" step="0.1" value="2"><div class="ends"><span>somber</span><span>bright</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="assertiveness">Assertiveness</label><label class="auto-axis" for="assertiveness-auto"><input id="assertiveness-auto" type="checkbox"> Auto</label><output for="assertiveness" id="assertiveness-value">2.0</output></div><input type="range" id="assertiveness" min="1.8" max="2.4" step="0.1" value="2"><div class="ends"><span>hesitant</span><span>forceful</span></div></div>
       </div>
       <p class="hint" id="deliveryHint">Conservative trained ranges. Opt into the full scale to experiment outside them.</p>
       <details class="advanced"><summary>Fine controls <span>speed · sampler · steps · seed</span></summary>
@@ -61,8 +61,23 @@
       <p class="hint" id="actionStatus" role="status" aria-live="polite">Your PC performs the inference. This page doesn't send speech text to an external AI service.</p>
     </form>
 
+    <section class="panel" aria-label="Blind quality comparison">
+      <div class="section-head"><span class="eyebrow">03 / A-B LISTENING TEST</span><span class="micro">Same line · same seed · same noise</span></div>
+      <p class="hint">Compare the compute preset above against another. Your exact voice, text, delivery, and speed are preserved. Fine solver/step overrides are deliberately ignored, and both takes use identical noise temperature (1.0 unless specified above). The takes are randomized and their identities hidden until you choose.</p>
+      <div class="fields">
+        <div><label for="compareQuality">Compare against</label><select id="compareQuality">
+          <option value="standard">Standard · 4 Euler</option>
+          <option value="draft">Draft · 2 Euler</option>
+          <option value="high" selected>High · 8 Heun</option>
+          <option value="ultra">Ultra · 16 RK4</option>
+        </select></div>
+        <div class="compare-action"><button type="button" id="compare" class="primary">⇄ Generate blind pair</button></div>
+      </div>
+      <div id="comparison" class="comparison" aria-live="polite"></div>
+    </section>
+
     <section class="panel results" aria-label="Generated recordings">
-      <div class="section-head"><span class="eyebrow">03 / LISTEN & COMPARE</span><button type="button" id="clear" class="subtle">Clear session</button></div>
+      <div class="section-head"><span class="eyebrow">04 / RECORDINGS & RVC</span><button type="button" id="clear" class="subtle">Clear session</button></div>
       <div class="rvc-controls">
         <div class="row-label"><span>Voxa RVC</span><small id="rvcStatus">Checking converter…</small></div>
         <div class="fields">
@@ -75,6 +90,6 @@
     </section>
     <footer>Scylla's Band v2 · local inference · private tailnet · audio experiments, not quality claims</footer>
   </main>
-  <script src="/app.js" defer></script>
+  <script src="/app.js" type="module"></script>
 </body>
 </html>
