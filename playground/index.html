@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#151b20">
+  <title>Scylla Lab · Aster</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div class="eyebrow">ASTER / AUDIO EXPERIMENTS</div>
+      <div class="heading"><span class="star" aria-hidden="true">✳</span><div><h1>Scylla Lab</h1><p>Make a performance. Then hear what RVC does to it.</p></div></div>
+      <div class="statusrow"><span class="light" id="light"></span><span id="status" role="status">Connecting to local Scylla…</span><a href="https://yuzu-mint-1.tail8f0b52.ts.net:4318/" class="back">↗ Aster</a></div>
+    </header>
+
+    <form id="studio" class="panel">
+      <div class="section-head"><span class="eyebrow">01 / THE LINE</span><span class="micro">Live local synthesis</span></div>
+      <label for="text">What should Scylla say?</label>
+      <textarea id="text" maxlength="500" rows="3" spellcheck="true">You know, I've been thinking about this all morning. And I think... I finally figured out what makes it special.</textarea>
+      <div class="fields">
+        <div><label for="voice">Voice</label><select id="voice" required><option value="scylla">Scylla</option></select></div>
+        <div><label for="quality">Compute budget</label><select id="quality">
+          <option value="draft">Draft · 2 Euler</option>
+          <option value="standard" selected>Standard · 4 Euler</option>
+          <option value="high">High · 8 Heun</option>
+          <option value="ultra">Ultra · 16 RK4</option>
+        </select></div>
+      </div>
+      <p class="hint">Higher compute uses more model evaluations. Better sound is not guaranteed.</p>
+
+      <div class="section-head delivery-head"><span class="eyebrow">02 / DELIVERY</span><label class="toggle"><input id="expanded" type="checkbox"><span>Explore full 0–4 range</span></label></div>
+      <div id="presets" class="presets" aria-label="Delivery starting points">
+        <button type="button" data-preset="neutral" class="chip active">Neutral</button>
+        <button type="button" data-preset="warm" class="chip">Warm</button>
+        <button type="button" data-preset="intense" class="chip">Intense</button>
+        <button type="button" data-preset="gentle" class="chip">Gentle</button>
+        <button type="button" data-preset="wistful" class="chip">Wistful</button>
+      </div>
+      <div class="axes">
+        <div class="axis"><div class="axis-head"><label for="energy">Energy</label><output for="energy" id="energy-value">2.0</output></div><input type="range" id="energy" min="1.4" max="2.3" step="0.1" value="2"><div class="ends"><span>restrained</span><span>projected</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="tension">Tension</label><output for="tension" id="tension-value">2.0</output></div><input type="range" id="tension" min="1" max="2.4" step="0.1" value="2"><div class="ends"><span>loose</span><span>tight</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="valence">Valence</label><output for="valence" id="valence-value">2.0</output></div><input type="range" id="valence" min="1.4" max="2.2" step="0.1" value="2"><div class="ends"><span>somber</span><span>bright</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="assertiveness">Assertiveness</label><output for="assertiveness" id="assertiveness-value">2.0</output></div><input type="range" id="assertiveness" min="1.8" max="2.4" step="0.1" value="2"><div class="ends"><span>hesitant</span><span>forceful</span></div></div>
+      </div>
+      <p class="hint" id="deliveryHint">Conservative trained ranges. Opt into the full scale to experiment outside them.</p>
+      <details class="advanced"><summary>Fine controls <span>speed · sampler · steps · seed</span></summary>
+        <div class="fields">
+          <div><label for="speed">Speed</label><input id="speed" type="number" min="0.5" max="2" step="0.05" value="1"></div>
+          <div><label for="seed">Seed (optional)</label><input id="seed" type="number" min="0" max="4294967295" step="1" placeholder="random"></div>
+          <div><label for="sampler">Solver override</label><select id="sampler"><option value="">Use preset</option><option value="euler">Euler</option><option value="heun">Heun</option><option value="midpoint">Midpoint</option><option value="rk4">RK4</option></select></div>
+          <div><label for="steps">Step override</label><input id="steps" type="number" min="1" max="64" step="1" placeholder="Use preset"></div>
+        </div>
+      </details>
+      <button id="generate" type="submit" class="primary">✳ Generate speech</button>
+      <p class="hint" id="actionStatus" role="status" aria-live="polite">Your PC performs the inference. This page doesn't send speech text to an external AI service.</p>
+    </form>
+
+    <section class="panel results" aria-label="Generated recordings">
+      <div class="section-head"><span class="eyebrow">03 / LISTEN & COMPARE</span><button type="button" id="clear" class="subtle">Clear session</button></div>
+      <div class="rvc-controls">
+        <div class="row-label"><span>Voxa RVC</span><small id="rvcStatus">Checking converter…</small></div>
+        <div class="fields">
+          <div><label for="rvcModel">Voice conversion model</label><select id="rvcModel" disabled><option value="">Connecting…</option></select></div>
+          <div><label for="transpose">Register <output id="transpose-value">+0 st</output></label><input id="transpose" type="range" min="-12" max="12" step="1" value="0"></div>
+        </div>
+        <p class="hint">RVC converts the <strong>same raw clip</strong>, so phrasing, seed, and delivery stay identical for A/B listening.</p>
+      </div>
+      <div id="clips" class="clips"><div class="empty">Your generated clips will appear here. Tap Generate to begin ✦</div></div>
+    </section>
+    <footer>Scylla's Band v2 · local inference · private tailnet · audio experiments, not quality claims</footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
