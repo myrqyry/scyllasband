@@ -140,6 +140,8 @@ class ConvertPayload(BaseModel):
     audio_base64: str = Field(min_length=1, max_length=6_000_000)
     model: str = Field(min_length=1, max_length=255)
     transpose: int = Field(default=0, ge=-12, le=12)
+    index_ratio: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    protect: float = Field(default=0.33, ge=0.0, le=0.5, allow_inf_nan=False)
 
     @field_validator("audio_base64")
     @classmethod
@@ -193,6 +195,11 @@ def style():
 @app.get("/app.js")
 def script():
     return FileResponse(UI_DIR / "app.js", media_type="text/javascript")
+
+@app.get("/delivery-presets.mjs")
+def serve_delivery_presets():
+    return FileResponse(UI_DIR / "delivery-presets.mjs", media_type="text/javascript")
+
 
 @app.get("/comparison.mjs")
 def comparison_script():
@@ -264,7 +271,7 @@ def convert(body: ConvertPayload):
         payload = json.dumps({
             "audioBase64": base64.b64encode(pcm).decode("ascii"),
             "model": body.model, "transpose": body.transpose,
-            "indexRatio": 0.0, "protect": 0.33,
+            "indexRatio": body.index_ratio, "protect": body.protect,
         }).encode()
         request = Request(VOXA_CONVERT, data=payload, headers={"Content-Type": "application/json"}, method="POST")
         try:

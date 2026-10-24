@@ -69,6 +69,18 @@ try{
   })`);
   if(details.voices!==10||details.choices!==4||details.scrollWidth>details.viewport+1)
     throw Error('Mobile layout or comparison not ready: '+JSON.stringify(details));
+  const reference=await evaluate(`(()=>{
+    document.querySelector('[data-reference="angry"]').click();
+    const values=['energy','tension','valence','assertiveness'].map(id=>Number(document.getElementById(id).value));
+    const chosen=document.querySelector('[data-reference="angry"]').classList.contains('active');
+    document.querySelector('#gallerySettings').click();
+    return {values,chosen,quality:document.querySelector('#quality').value,
+      seed:document.querySelector('#seed').value,steps:document.querySelector('#steps').value,
+      sampler:document.querySelector('#sampler').value};
+  })()`);
+  if(!reference.chosen || JSON.stringify(reference.values)!==JSON.stringify([2.3,2.4,1.4,2.4]) ||
+     reference.quality!=='standard' || reference.seed!=='2027' || reference.steps!=='4' ||
+     reference.sampler!=='euler')throw Error('Gallery reference controls failed: '+JSON.stringify(reference));
   const setup=await evaluate(`(()=>{
     document.querySelector('#text').value='What a lovely little surprise.';
     document.querySelector('#quality').value='draft';
@@ -109,10 +121,46 @@ try{
   })()`);
   if(kept.cards!==2||kept.convertButtons!==2||!kept.comparisonCleared)
     throw Error('Pair did not transfer into RVC/download recordings: '+JSON.stringify(kept));
+  const deliverySetup=await evaluate(`(()=>{
+    document.querySelector('#compareDelivery').value='joyful';
+    document.querySelector('#compareDeliveryButton').click();
+    return document.querySelector('#compareDeliveryButton').disabled;
+  })()`);
+  if(!deliverySetup)throw Error('Delivery comparison did not start');
+  await waitFor(async()=>await evaluate(`(()=>{
+    const cards=document.querySelectorAll('.compare-take');
+    const note=document.querySelector('#actionStatus')?.textContent||'';
+    if(note.toLowerCase().includes('failed'))throw Error(note);
+    return cards.length===2 && document.querySelector('#compareDeliveryButton').disabled===false &&
+      [...cards].every(card=>card.querySelector('audio')?.src.startsWith('blob:'));
+  })()`),'two real delivery comparison takes',240);
+  const deliveryBlind=await evaluate(`document.querySelector('#comparison').innerText`);
+  if(deliveryBlind.includes('Current delivery')||deliveryBlind.includes('Joyful ·'))
+    throw Error('Blind delivery pair leaked take identity');
+  const deliveryKept=await evaluate(`(()=>{
+    document.querySelector('.compare-commands button').click();
+    const reveal=document.querySelector('#comparison').innerText;
+    if(!reveal.includes('Current delivery')||!reveal.includes('joyful'))throw Error('Wrong delivery reveal');
+    document.querySelector('.compare-commands button').click();
+    return [...document.querySelectorAll('.clip-desc')].map(el=>el.textContent);
+  })()`);
+  if(deliveryKept.length!==4 || !deliveryKept.some(x=>x.includes('E:Auto')) ||
+      !deliveryKept.some(x=>x.includes('E:2.3')))
+    throw Error('Delivery vectors were not kept with their own takes');
+  const ordinaryStart=await evaluate(`(()=>{
+    document.querySelector('#text').value='A tiny ordinary recording for the regression check.';
+    document.querySelector('#generate').click();
+    return document.querySelector('#generate').disabled;
+  })()`);
+  if(!ordinaryStart)throw Error('Ordinary generate did not start');
+  await waitFor(async()=>await evaluate(`(()=>{
+    return document.querySelector('#generate').disabled===false &&
+      document.querySelector('.clip-title')?.textContent?.includes('A tiny ordinary recording');
+  })()`),'regular recording text and WAV',240);
   if(exceptions.length)throw Error('Browser exceptions: '+exceptions.join(' | '));
   console.log('BROWSER PASS:',JSON.stringify({
     voiceCount:details.voices,comparePresetCount:details.choices,
-    twoRealWavs:blind.cards,blind:true,voted:true,preservedForRvc:kept.cards,jsExceptions:exceptions.length
+    twoRealWavs:blind.cards,blind:true,voted:true,preservedForRvc:kept.cards,deliveryBlind:true,deliveryPreserved:deliveryKept.length,regularRecording:true,jsExceptions:exceptions.length
   }));
 }finally{
   ws?.close();

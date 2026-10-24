@@ -1,4 +1,5 @@
 import {buildQualityPair, comparisonSummary} from './comparison.mjs';
+import {referenceDelivery, buildDeliveryPair, gallerySettings} from './delivery-presets.mjs';
 /* Scylla Lab uses actual loopback CPU inference and operator-listed local Voxa models.
    The browser keeps no remote history: its WAV object URLs live only for this session. */
 const $ = (id) => document.getElementById(id);
@@ -50,8 +51,32 @@ function applyPreset(name) {
     slider.value = String(Math.min(Number(slider.max),Math.max(Number(slider.min),presets[name][i])));
   });
   paintAxes();
+  clearPresetSelection();
   document.querySelectorAll('[data-preset]').forEach(el => el.classList.toggle('active',el.dataset.preset === name));
 }
+function clearPresetSelection(){
+  document.querySelectorAll('[data-preset], [data-reference]').forEach(el=>el.classList.remove('active'));
+}
+function applyReference(name){
+  const values=referenceDelivery(name);
+  for(const [axis,value] of Object.entries(values)){
+    $(axis+'-auto').checked=false;
+    $(axis).value=String(value);
+  }
+  clearPresetSelection();
+  document.querySelectorAll('[data-reference]').forEach(el=>el.classList.toggle('active',el.dataset.reference===name));
+  paintAxes();
+}
+document.querySelectorAll('[data-reference]').forEach(el=>el.addEventListener('click',()=>applyReference(el.dataset.reference)));
+$('gallerySettings').addEventListener('click',()=>{
+  const resolved=gallerySettings(snapshotForm());
+  $('quality').value=resolved.quality;
+  $('sampler').value=resolved.sampler;
+  $('steps').value=String(resolved.steps);
+  $('seed').value=String(resolved.seed);
+  $('temperature').value=String(resolved.temperature);
+  notice('Gallery compute settings selected: 4 Euler, seed 2027, noise 1.0.');
+});
 function updateRange() {
   const expanded = $('expanded').checked;
   for (const [axis,[lo,hi]] of Object.entries(ranges)) {
@@ -66,7 +91,7 @@ function updateRange() {
   paintAxes();
 }
 Object.keys(ranges).forEach(axis => $(axis).addEventListener('input',() => {
-  paintAxes();document.querySelectorAll('[data-preset]').forEach(el => el.classList.remove('active'));
+  paintAxes();clearPresetSelection();
 }));
 document.querySelectorAll('[data-preset]').forEach(el => el.addEventListener('click',() => applyPreset(el.dataset.preset)));
 $('expanded').addEventListener('change',updateRange);
@@ -124,6 +149,9 @@ function renderClips() {
     if(clip.converted) {
       const processed=audioPlayer(clip.converted);clip.convertedUrl=processed.url;
       right.append(processed.audio);
+      if(clip.conversion)right.append(element('p','clip-msg',
+        'Model: '+clip.conversion.model+' · register '+clip.conversion.transpose+
+        ' · index '+clip.conversion.indexRatio+' · protect '+clip.conversion.protect));
     } else right.append(element('div','clip-msg',clip.converting?'Converting this same recording…':'Not converted yet'));
     audios.append(raw,right);box.append(audios);
     const buttons=element('div','clip-controls');
@@ -158,13 +186,25 @@ function b64(blob){
 async function convertClip(clip) {
   const model=$('rvcModel').value;
   if(!rvcModels.includes(model)){notice('Select an available RVC model.',true);return;}
+  const tuning={
+    model,transpose:Number($('transpose').value),
+    indexRatio:Number($('indexRatio').value),protect:Number($('protect').value)
+  };
+  if(!Number.isFinite(tuning.indexRatio)||tuning.indexRatio<0||tuning.indexRatio>1||
+     !Number.isFinite(tuning.protect)||tuning.protect<0||tuning.protect>0.5){
+    notice('RVC index and protection values are out of range.',true);return;
+  }
   clip.converting=true;clip.error='';
   release(clip);renderClips();
   try {
     const reply=await api('/api/convert',{
-      audio_base64:await b64(clip.raw),model,transpose:Number($('transpose').value)
+      audio_base64:await b64(clip.raw),model,
+      transpose:tuning.transpose,index_ratio:tuning.indexRatio,protect:tuning.protect
     });
-    clip.converted=await reply.blob();
+    const converted=await reply.blob();
+    if(!converted.size)throw Error('Voxa returned empty audio');
+    clip.converted=converted;
+    clip.conversion=tuning;
     notice('RVC conversion finished. Listen to both takes.');
   } catch(error) {
     clip.error=error.message;notice('RVC failed. Your raw Scylla clip is still safe.',true);
@@ -187,6 +227,7 @@ function setGenerating(active) {
   generating=active;
   $('generate').disabled=active;
   $('compare').disabled=active;
+  $('compareDeliveryButton').disabled=active;
   $('clear').disabled=active;
 }
 function releaseComparison() {
@@ -211,7 +252,10 @@ function renderComparison(){
     if(take.url)URL.revokeObjectURL(take.url);
     const audio=audioPlayer(take.blob);take.url=audio.url;card.append(audio.audio);
     if(current.revealed){
-      card.append(element('p','',take.quality+' · '+comparisonSummary(take.quality)+' · '+take.seconds+'s to generate'));
+      const label=current.kind==='delivery'
+        ? take.profile+' · '+fmt(take.delivery)+' · '+take.quality+' · '+take.sampler+' / '+take.steps+' steps'
+        : take.quality+' · '+comparisonSummary(take.quality)+' · '+fmt(take.delivery);
+      card.append(element('p','',label+' · '+take.seconds+'s to generate'));
     }
     grid.append(card);
   }
@@ -239,7 +283,7 @@ function renderComparison(){
     keep.addEventListener('click',()=>{
       const pair=current.takes.map(take=>({
         raw:take.blob,text:current.text,voice:current.voice,quality:take.quality,
-        expanded:current.expanded,delivery:{...current.delivery},temperature:current.temperature,
+        expanded:current.expanded,delivery:{...take.delivery},temperature:current.temperature,
         language:current.language, sampler:take.sampler,steps:take.steps,
         seed:String(current.seed),seconds:take.seconds
       }));
@@ -252,57 +296,60 @@ function renderComparison(){
   }
   output.append(actions);
 }
-$('compare').addEventListener('click',async()=>{
+async function generatePair(kind){
   if(generating)return;
-  let base=snapshotForm();
+  const base=snapshotForm();
   if(!base.text){notice('Enter a line to compare.',true);return;}
-  if(base.quality===$('compareQuality').value){
-    notice('Choose different presets for the comparison.',true);return;
-  }
+  const target=kind==='quality'?$('compareQuality').value:$('compareDelivery').value;
   const generated=[];
   setGenerating(true);
   releaseComparison();renderComparison();
   try {
-    const seed=crypto.getRandomValues(new Uint32Array(1))[0];
-    const [a,b]=buildQualityPair(base,$('compareQuality').value,seed);
+    const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
+    const [a,b]=kind==='quality'
+      ? buildQualityPair(base,target,randomSeed)
+      : buildDeliveryPair(base,target,randomSeed);
     for(const [index,body] of [a,b].entries()){
-      notice('Generating comparison take '+(index+1)+' of 2 · '+body.quality+'…');
+      notice('Generating '+kind+' take '+(index+1)+' of 2…');
       const started=performance.now();
       const reply=await api('/api/synthesize',body);
       const blob=await reply.blob();
       if(!blob.size)throw Error('Received empty audio');
       generated.push({
-        blob,quality:body.quality,
-        sampler:reply.headers.get('x-scylla-sampler')||'unknown',
-        steps:reply.headers.get('x-scylla-steps')||'unknown',
-        seconds:(Math.round((performance.now()-started)/1000*10)/10).toFixed(1),
+        blob,quality:body.quality,delivery:{...body.delivery},
+        profile:kind==='delivery'?(index===0?'Current delivery':target):body.quality,
+        body,
+        sampler:reply.headers.get('x-scylla-sampler')||body.sampler||'unknown',
+        steps:reply.headers.get('x-scylla-steps')||String(body.steps||'unknown'),
+        seconds:(Math.round((performance.now()-started)/100)/10).toFixed(1),
         url:null
       });
     }
-    // Use OS randomness so "A" does not always mean the current quality preset.
     const reverse=(crypto.getRandomValues(new Uint32Array(1))[0]&1)===1;
     currentComparison={
-      takes:reverse?generated.reverse():generated,seed:a.seed,temperature:a.temperature,
-      text:a.text,voice:a.voice,language:a.language||'default',delivery:{...a.delivery},
+      kind,takes:reverse?generated.reverse():generated,seed:a.seed,temperature:a.temperature,
+      text:a.text,voice:a.voice,language:a.language||'default',
       expanded:a.expanded,choice:null,revealed:false
     };
     renderComparison();
     notice('Both takes are ready. Listen without labels, pick A or B, then reveal.');
   }catch(error){
-    if(generated.length) {
+    if(generated.length){
       const solo=generated[0];
       clips.unshift({
-        raw:solo.blob,text:base.text,voice:base.voice,quality:solo.quality,
-        expanded:base.expanded,delivery:{...base.delivery},temperature:base.temperature??1,
-        language:base.language||'default',sampler:solo.sampler,steps:solo.steps,
-        seed:String(base.seed??'random'),seconds:solo.seconds
+        raw:solo.blob,text:solo.body.text,voice:solo.body.voice,quality:solo.body.quality,
+        expanded:solo.body.expanded,delivery:{...solo.body.delivery},
+        temperature:solo.body.temperature,language:solo.body.language||'default',
+        sampler:solo.sampler,steps:solo.steps,seed:String(solo.body.seed),seconds:solo.seconds
       });
       for(const old of clips.splice(5))release(old);
       renderClips();
       notice('Second take failed: '+error.message+'. The first is safe in Recordings.',true);
     }else notice('Comparison failed: '+error.message,true);
   }finally{setGenerating(false);}
-});
+}
+$('compare').addEventListener('click',()=>generatePair('quality'));
+$('compareDeliveryButton').addEventListener('click',()=>generatePair('delivery'));
 $('studio').addEventListener('submit',async event=>{
   event.preventDefault();
   if(generating)return;
@@ -314,7 +361,7 @@ $('studio').addEventListener('submit',async event=>{
     const raw=await reply.blob();
     if (!raw.size)throw Error('Scylla returned empty audio');
     const clip={
-      raw,text,voice:body.voice,quality:body.quality,expanded:body.expanded,delivery:body.delivery,
+      raw,text:body.text,voice:body.voice,quality:body.quality,expanded:body.expanded,delivery:body.delivery,
       temperature:body.temperature,language:body.language||'default',
       sampler:reply.headers.get('x-scylla-sampler')||body.sampler||'euler',
       steps:reply.headers.get('x-scylla-steps')||body.steps||'4',

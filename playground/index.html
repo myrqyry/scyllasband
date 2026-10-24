@@ -42,6 +42,16 @@
         <button type="button" data-preset="gentle" class="chip">Gentle</button>
         <button type="button" data-preset="wistful" class="chip">Wistful</button>
       </div>
+      <p class="hint">Gallery references · exact published delivery settings (same voice does not guarantee the named emotion)</p>
+      <div class="presets" aria-label="Published gallery delivery vectors">
+        <button type="button" data-reference="neutral" class="chip">Neutral</button>
+        <button type="button" data-reference="calm" class="chip">Calm</button>
+        <button type="button" data-reference="assertive" class="chip">Assertive</button>
+        <button type="button" data-reference="joyful" class="chip">Joyful</button>
+        <button type="button" data-reference="angry" class="chip">Angry</button>
+        <button type="button" data-reference="sad" class="chip">Sad</button>
+      </div>
+      <button id="gallerySettings" type="button" class="subtle">Use gallery compute settings · 4 Euler · seed 2027</button>
       <div class="axes">
         <div class="axis"><div class="axis-head"><label for="energy">Energy</label><label class="auto-axis" for="energy-auto"><input id="energy-auto" type="checkbox"> Auto</label><output for="energy" id="energy-value">2.0</output></div><input type="range" id="energy" min="1.4" max="2.3" step="0.1" value="2"><div class="ends"><span>restrained</span><span>projected</span></div></div>
         <div class="axis"><div class="axis-head"><label for="tension">Tension</label><label class="auto-axis" for="tension-auto"><input id="tension-auto" type="checkbox"> Auto</label><output for="tension" id="tension-value">2.0</output></div><input type="range" id="tension" min="1" max="2.4" step="0.1" value="2"><div class="ends"><span>loose</span><span>tight</span></div></div>
@@ -73,6 +83,17 @@
         </select></div>
         <div class="compare-action"><button type="button" id="compare" class="primary">⇄ Generate blind pair</button></div>
       </div>
+      <div class="fields">
+        <div><label for="compareDelivery">Compare current delivery against gallery</label>
+          <select id="compareDelivery">
+            <option value="calm">Calm</option><option value="assertive">Assertive</option>
+            <option value="joyful">Joyful</option><option value="angry">Angry</option>
+            <option value="sad">Sad</option><option value="neutral">Neutral</option>
+          </select>
+        </div>
+        <div class="compare-action"><button type="button" id="compareDeliveryButton" class="primary">⇄ Compare delivery</button></div>
+      </div>
+      <p class="hint">Delivery A/B keeps text, voice, language, seed, noise, speed and compute identical. Revealing identifies which is which; after the vote you can send either raw take through Voxa.</p>
       <div id="comparison" class="comparison" aria-live="polite"></div>
     </section>
 
@@ -83,6 +104,8 @@
         <div class="fields">
           <div><label for="rvcModel">Voice conversion model</label><select id="rvcModel" disabled><option value="">Connecting…</option></select></div>
           <div><label for="transpose">Register <output id="transpose-value">+0 st</output></label><input id="transpose" type="range" min="-12" max="12" step="1" value="0"></div>
+          <div><label for="indexRatio">Index blend (0–1)</label><input id="indexRatio" type="number" min="0" max="1" step="0.05" value="0"></div>
+          <div><label for="protect">Consonant protection (0–0.5)</label><input id="protect" type="number" min="0" max="0.5" step="0.01" value="0.33"></div>
         </div>
         <p class="hint">RVC converts the <strong>same raw clip</strong>, so phrasing, seed, and delivery stay identical for A/B listening.</p>
       </div>
