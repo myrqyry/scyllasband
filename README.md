@@ -171,6 +171,8 @@ result = runtime.synthesize(SynthesisRequest(
 
 Reuse the runtime across requests; `runtime.warmup()` creates the sessions before interactive use. `runtime.synthesize_stream(records)` yields each passage's audio as it is ready, and `runtime.plan_records(records)` returns the sentence plan the passages are cut from.
 
+For speech interfaces where punctuation sounds rushed, `SynthesisRequest(punctuation_pause_ms=260, ...)` optionally enforces a minimum pause in the **predicted `<sil>` phoneme durations**: approximately 260 ms after a period, 300 ms after a question, 380 ms after an ellipsis, and shorter clause breaks (scaled for speaking speed). Longer model-predicted pauses remain intact. Because this happens before synthesis, the generated PCM and phoneme/viseme alignment still share one frame clock; the voice is not time-stretched and connected sentences still share acoustic context. The default is `0` to preserve native model timing for existing clients. `synthesize_stream(..., punctuation_pause_ms=260)` offers the same opt-in for streaming callers; Aster's Scylla worker selects it explicitly.
+
 ## Long form and dialogue
 
 Long text is spoken in passages. The first is short, ending at the first sentence break, so audio starts quickly; each later one runs as close to the model's trained length (about nine seconds) as the text allows, ending at a sentence break, else a clause, else between words, so text without punctuation is handled too. Lengths are measured with the requested delivery, so slow deliveries get shorter passages. Each passage sees the surrounding text as context and continues from the sound of the one before, and consecutive passages are decoded as one continuous waveform, so long text needs no chunking settings.

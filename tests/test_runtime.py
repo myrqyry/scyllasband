@@ -13,7 +13,7 @@ from scyllasband.contract import (BundleError, CONTEXT_INPUTS, DURATION_INPUTS, 
                                   validate_bundle_layout)
 from scyllasband.delivery import DELIVERY_AXES, DELIVERY_RANGES, delivery_tensors, resolve_delivery
 from scyllasband.engine import Engine, OverlongError, Sentence, balanced_context
-from scyllasband.events import frame_events, frames_to_durations, modifier_bits, sentence_types
+from scyllasband.events import frame_events, frames_to_durations, modifier_bits, sentence_types, enforce_punctuation_pause_floor
 from scyllasband.g2p import punctuated_segments
 from scyllasband.planner import parse_group_lines, plan_records, records_from_text, split_for_retry, split_sentences
 from scyllasband.streaming import StreamOptions, synthesize_plan_stream
@@ -60,6 +60,30 @@ class DurationAndEventTest(unittest.TestCase):
     def test_rounding_matches_training(self):
         phones = ["<sil>", "ˈ", "a", "<pause_comma>", "<sil>", "b", "<sil>"]
         self.assertEqual(frames_to_durations([0.4, 3, 0.2, 5, 2.5, 3.5, 0.0], phones), [0, 0, 1, 0, 2, 4, 0])
+
+    def test_opt_in_punctuation_floors_preserve_phones_and_existing_longer_pauses(self):
+        phones = ['a', '<pause_comma>', '<pause_dash>', '<sil>', 'b',
+                  '<end_stmt>', '<sil>', 'a', '<end_question>', '<sil>',
+                  'b', '<ellipsis>', '<sil>', 'a', '<sil>']
+        predicted = [3, 0, 0, 0, 3, 0, 0, 3, 0, 18, 3, 0, 0, 3, 0]
+        result = enforce_punctuation_pause_floor(phones, predicted, pause_ms=260,
+                                                 sample_rate=24000, samples_per_frame=512)
+        self.assertEqual(predicted[3], 0, 'do not alter model durations')
+        self.assertEqual(result[3], 6, 'stacked clause punctuation uses strongest floor')
+        self.assertEqual(result[6], 12, 'sentence boundary must be audible')
+        self.assertEqual(result[9], 18, 'existing longer question pause is never shortened')
+        self.assertEqual(result[12], 18, 'ellipsis receives longer hesitation')
+        self.assertEqual(result[-1], 0, 'unpunctuated silences stay model-owned')
+        self.assertEqual(enforce_punctuation_pause_floor(phones, predicted, pause_ms=0), predicted)
+
+    def test_punctuation_floor_is_speed_aware_without_adding_post_pcm_silence(self):
+        phones = ['a', '<end_question>', '<sil>', 'b']
+        predicted = [3, 0, 0, 3]
+        normal = enforce_punctuation_pause_floor(phones, predicted, pause_ms=260, speed=1)
+        faster = enforce_punctuation_pause_floor(phones, predicted, pause_ms=260, speed=1.5)
+        self.assertEqual(normal[2], 14)
+        self.assertEqual(faster[2], 9)
+        self.assertEqual(normal[1], faster[1], 'punctuation tokens still own zero frames')
 
     def test_events(self):
         phones = ["<sil>", "ˈ", "a", "b", "<pause_comma>", "<sil>", "h", "ː", "<end_stmt>", "<sil>"]
@@ -214,6 +238,23 @@ class EngineTest(unittest.TestCase):
         runtime = ScyllasBandRuntime(engine, bundle_dir=engine.bundle_dir, backend="onnx")
         self.assertEqual(runtime.default_steps, 4)
         self.assertEqual(runtime.default_sampler, "euler")
+
+    def test_synthesis_request_pause_floor_tracks_generated_audio_and_alignment(self):
+        from scyllasband.runtime import ScyllasBandRuntime, SynthesisRequest
+        from scyllasband.viseme_alignment import encode_viseme_alignment
+        engine = _fake_engine(chunking=dict(min_target_frames=6, max_target_frames=16))
+        runtime = ScyllasBandRuntime(engine, bundle_dir=engine.bundle_dir, backend='onnx')
+        baseline = runtime.synthesize(SynthesisRequest(text='ab. ab.', voice_id='scylla', normalize_text=False,
+                                                       steps=1, seed=0))
+        paced = runtime.synthesize(SynthesisRequest(text='ab. ab.', voice_id='scylla', normalize_text=False,
+                                                    punctuation_pause_ms=43, steps=1, seed=0))
+        self.assertGreater(paced.audio.size, baseline.audio.size)
+        frame_count = sum(sum(c['durations']) for c in paced.metadata['chunks'])
+        self.assertEqual(paced.audio.size, frame_count * 512)
+        self.assertIsNotNone(encode_viseme_alignment(paced.metadata['chunks'], sample_count=paced.audio.size))
+        self.assertTrue(any(c['phones'][i - 1] == '<end_stmt>' and frames >= 2
+                            for c in paced.metadata['chunks']
+                            for i, frames in enumerate(c['durations']) if c['phones'][i] == '<sil>' and i))
 
     def test_bucket_padding_prefix_and_decode(self):
         engine = _fake_engine()

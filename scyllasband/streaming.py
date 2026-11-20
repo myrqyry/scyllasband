@@ -60,6 +60,7 @@ class StreamOptions:
     seed: int | None = None
     temperature: float = 1.0
     pause_ms: float = 0.0          # extra silence where the voice, language or delivery changes
+    punctuation_pause_ms: float = 0.0  # opt-in model-duration floor for punctuation silences
     expand_delivery_range: bool = False
 
 
@@ -87,7 +88,9 @@ def synthesize_plan_stream(engine: Engine, plan: SynthesisPlan, options: StreamO
         tail: np.ndarray | None = None
         start = 0
         while True:
-            end, sentence, durations = _next_target(engine, stream, start, spoken == 0, (values, present), options.speed)
+            end, sentence, durations = _next_target(engine, stream, start, spoken == 0,
+                                                    (values, present), options.speed,
+                                                    options.punctuation_pause_ms)
             chunk = stream.target_chunk(start, end)
             seed = None if options.seed is None else int(options.seed) + chunk.index
             yield StreamingEvent(type="chunk_started", chunk=chunk)
@@ -220,14 +223,16 @@ class _ChainStream:
 
 
 def _next_target(engine: Engine, stream: _ChainStream, start: int, first: bool,
-                 delivery: tuple[np.ndarray, np.ndarray], speed: float) -> tuple[int, Sentence, list[int]]:
+                 delivery: tuple[np.ndarray, np.ndarray], speed: float,
+                 punctuation_pause_ms: float = 0.0) -> tuple[int, Sentence, list[int]]:
     """The end of the next target, its sentence and durations."""
     shortest, longest = engine.min_target_frames, engine.max_target_frames
     voice, language = engine.voice_index(stream.chunks[0].voice), engine.language_index(stream.chunks[0].language)
 
     def measure(end: int) -> tuple[Sentence, list[int]]:
         sentence = stream.sentence(start, end)
-        return sentence, engine.durations(sentence, voice=voice, language=language, delivery=delivery, speed=speed)
+        return sentence, engine.durations(sentence, voice=voice, language=language, delivery=delivery,
+                                          speed=speed, punctuation_pause_ms=punctuation_pause_ms)
 
     window = FIRST_WINDOW_PHONES if first else WINDOW_PHONES
     while True:

@@ -22,7 +22,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
-from .events import frame_events, frames_to_durations, modifier_bits
+from .events import frame_events, frames_to_durations, modifier_bits, enforce_punctuation_pause_floor
 from .g2p import SILENCE, G2PFrontend
 
 GRAPH_CONTRACT = "scyllasband_measured_delivery_v2"
@@ -184,7 +184,7 @@ class Engine:
 
     # --- synthesis ----------------------------------------------------------------------------------------------------
     def durations(self, sentence: Sentence, *, voice: int, language: int, delivery: tuple[np.ndarray, np.ndarray],
-                  speed: float = 1.0) -> list[int]:
+                  speed: float = 1.0, punctuation_pause_ms: float = 0.0) -> list[int]:
         target = [self.phone_to_id[p] for p in sentence.phones]
         if len(target) > self.span_width:
             raise OverlongError(f"Sentence has {len(target)} phones, but this bundle supports at most {self.span_width}.",
@@ -196,7 +196,12 @@ class Engine:
         frames = self._run("duration_predictor", span_phone_ids=ids, span_segment_ids=segs, span_mask=mask,
                            voice_id=_scalar(voice), language_id=_scalar(language), delivery_values=values, delivery_present=present)
         offset = int(((segs == 0) & mask).sum())
-        return frames_to_durations(frames[0, offset:offset + len(target)].tolist(), sentence.phones, scale=1.0 / float(speed))
+        predicted = frames_to_durations(frames[0, offset:offset + len(target)].tolist(),
+                                        sentence.phones, scale=1.0 / float(speed))
+        return enforce_punctuation_pause_floor(sentence.phones, predicted,
+                                               pause_ms=punctuation_pause_ms, speed=speed,
+                                               sample_rate=int(self.manifest['audio']['sample_rate']),
+                                               samples_per_frame=LATENT_HOP)
 
     def synthesize_sentence(self, sentence: Sentence, *, voice: str, language: str, delivery: tuple[np.ndarray, np.ndarray],
                             prefix: np.ndarray | None = None, steps: int = 8, sampler: str = "heun", speed: float = 1.0,

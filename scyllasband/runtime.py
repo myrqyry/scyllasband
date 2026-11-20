@@ -41,6 +41,7 @@ class SynthesisRequest:
     # Appended to preserve existing positional SynthesisRequest callers.
     quality: str = "standard"
     expand_delivery_range: bool = False
+    punctuation_pause_ms: float = 0.0  # opt-in; native audio + viseme frames share this duration floor
 
 
 @dataclass(frozen=True)
@@ -132,7 +133,8 @@ class ScyllasBandRuntime:
     # --- synthesis ----------------------------------------------------------------------------------------------------
     def stream_options(self, *, quality: str = "standard", steps: int | None = None, sampler: str | None = None,
                        speed: float = 1.0, seed: int | None = None, temperature: float | None = None,
-                       pause_ms: float = 0.0, expand_delivery_range: bool = False) -> StreamOptions:
+                       pause_ms: float = 0.0, expand_delivery_range: bool = False,
+                       punctuation_pause_ms: float = 0.0) -> StreamOptions:
         choice = str(quality).lower().strip()
         if choice not in QUALITY_PRESETS:
             raise ValueError(f"Unsupported quality {quality!r}; choose one of {', '.join(SUPPORTED_QUALITIES)}")
@@ -145,12 +147,15 @@ class ScyllasBandRuntime:
             raise ValueError("steps must be positive")
         if not np.isfinite(float(speed)) or float(speed) <= 0:
             raise ValueError("speed must be finite and positive")
+        if not np.isfinite(float(punctuation_pause_ms)) or not 0 <= punctuation_pause_ms <= 500:
+            raise ValueError("punctuation_pause_ms must be finite and within 0–500")
         temp = float(preset_temperature if temperature is None else temperature)
         if not np.isfinite(temp) or temp < 0:
             raise ValueError("temperature must be finite and nonnegative")
         return StreamOptions(steps=count, sampler=solver, speed=float(speed), seed=seed,
                              temperature=temp, pause_ms=float(pause_ms),
-                             expand_delivery_range=bool(expand_delivery_range))
+                             expand_delivery_range=bool(expand_delivery_range),
+                             punctuation_pause_ms=float(punctuation_pause_ms))
 
     def synthesize(self, request: SynthesisRequest, *, progress: TextIO | None = None) -> SynthesisResult:
         plan = self.plan_text(request.text, voice_id=request.voice_id, language=request.language, delivery=request.delivery,
@@ -159,7 +164,8 @@ class ScyllasBandRuntime:
             raise ValueError("Nothing to speak: the text has no words")
         options = self.stream_options(quality=request.quality, steps=request.steps, sampler=request.sampler,
                                       speed=request.speed, seed=request.seed, temperature=request.temperature,
-                                      expand_delivery_range=request.expand_delivery_range)
+                                      expand_delivery_range=request.expand_delivery_range,
+                                      punctuation_pause_ms=request.punctuation_pause_ms)
         audio, sample_rate, metadata = render_plan(self.engine, plan, options, progress=progress)
         metadata.update(backend=self.backend, bundle_dir=str(self.bundle_dir), voice_id=request.voice_id,
                         language=plan.chunks[0].language, delivery=plan.chunks[0].delivery, steps=options.steps,
