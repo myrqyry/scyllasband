@@ -174,6 +174,11 @@ struct PlanChunk {
     Json to_json() const;
 };
 
+struct SpeechRecord {
+    std::string text, voice, language;
+    std::optional<std::string> delivery;
+};
+
 struct Plan {
     std::vector<PlanChunk> chunks;
     Json to_json() const;
@@ -190,9 +195,13 @@ struct SynthesisOptions {
     bool normalize = true;
     bool pipeline = false;  // bounded flow lookahead, opt-in
     double punctuation_pause_ms = 0.0;
+    double inter_chain_pause_ms = 0.0;
+    bool sample_offsets = false;
 };
 
 Plan plan_text(Engine& engine, const SynthesisOptions& options);
+Plan plan_records(Engine& engine, const std::vector<SpeechRecord>& records, bool normalize);
+std::vector<SpeechRecord> parse_group_records(const SpeechRecord& defaults);
 
 struct StreamEvent {
     enum Type { kPlan = 1, kChunkStarted = 2, kAudio = 3, kDone = 4 };

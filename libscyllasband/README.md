@@ -209,8 +209,76 @@ Positive values are included in synthesis and audio-event metadata.
 The default zero leaves existing metadata and audio unchanged. The
 real-model CPU LiteRT CTest `scyllasband_pause_parity` compares exact
 durations, target boundaries and PCM against the Python runtime with
-shared noise. Inter-chain silence is separate and not part of this API:
-the public native text planner currently creates only one chain.
+shared noise. Inter-chain silence is a separate control on the
+multi-record and group-speak interfaces described below.
+
+### Multi-record and group-speak requests
+
+The existing single-text API uses the same planner as the new structured
+record interfaces. Each record supplies text, voice, optional language
+and delivery. Consecutive records with the same resolved speaker,
+language and canonical delivery (including range) form one continuous
+chain, retaining phonetic and acoustic context across record boundaries.
+A change of any of these resets the chain context. Empty or punctuation-
+only records generate no audio; chain numbering follows the Python
+reference even when an intervening empty record changes the chain.
+
+```c
+ScyllasBandRecord records[] = {
+    {"Wait. Are you ready?", "scylla", NULL, NULL},
+    {"Of course.", "ink", NULL, "energy=2.2"},
+    {"Then let's go.", "scylla", NULL, NULL}
+};
+ScyllasBandRequest common;
+scyllasband_request_init(&common);
+ScyllasBandTiming timing;
+scyllasband_timing_init(&timing);
+timing.punctuation_pause_ms = 260;
+ScyllasBandAudio audio = {0};
+ScyllasBandStatus status = scyllasband_synthesize_records(
+    runtime, records, 3, &common, &timing, 100.1, &audio);
+/* Inspect status and consume audio before releasing it. */
+scyllasband_audio_free(&audio);
+```
+
+Use `scyllasband_plan_records_json` for the sentence plan and
+`scyllasband_synthesize_records_stream` for the same synthesis event
+contract as single-text streaming. Only the common request's speed,
+steps, sampler, seed, temperature and normalize_text are used; the
+records determine the other fields. Strings remain borrowed during
+the call. Empty plans are valid; rendering them returns INVALID_ARGUMENT.
+
+The group-speak equivalents are `scyllasband_plan_group_json`,
+`scyllasband_synthesize_group` and `scyllasband_synthesize_group_stream`.
+They accept the original request shape with optional voice/language/
+delivery defaults and text containing Python-compatible tags:
+`[voice]`, `[language]`, `[voice:language:delivery]`. Empty tag fields
+inherit the current settings; a nonempty delivery field replaces them.
+Defaults reset on each line, including Unicode line separators.
+Tag syntax is opt-in; ordinary text does not parse speaker tags.
+
+```bash
+scyllasband_speak --bundle models/litert --group \
+    --text "[scylla] Wait. [ink:en_gb:energy=2.2] I'm ready." \
+    --pause-ms 100.1 --punctuation-pause-ms 260 --output dialogue.wav
+```
+
+Inter-chain pause is a finite 0–60000 ms, default zero, independent of
+speech speed and the punctuation floor. It prepends exactly
+`floor(sample_rate * pause_ms / 1000)` zero samples to the first audio
+event of each subsequent spoken chain (no leading/trailing added silence).
+It is not latent-frame rounded, and follows Python's per-boundary
+truncation; a fractional-sample remainder is not carried forward.
+
+New record/group audio metadata includes absolute `sample_start`,
+`pause_samples`, `speech_sample_start` and exclusive `sample_end` offsets.
+The final event and one-shot summary include total `sample_count`. These
+are PCM sample indices at the bundle's sample rate, not per-phone
+timestamps. Existing single-text metadata is unchanged. All paths retain
+the runtime's cancellation and optional lookahead semantics. The real
+CPU LiteRT test `scyllasband_records_parity` compares plans, audio and
+streaming with the Python runtime using identical noise, and checks
+native seeded lookahead separately.
 
 ### Optional streaming pipeline
 

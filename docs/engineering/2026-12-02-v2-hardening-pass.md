@@ -87,10 +87,12 @@ See `2026-12-02-native-persistent-weights.md`. Default remains off.
 GPU serialization, Android/APK caching, and bounded cache eviction remain
 unqualified. #19 punctuation-duration floor has a size-tagged per-request
 C ABI and CLI option, with real CPU LiteRT Python/native PCM parity.
-See `2026-12-02-native-punctuation-timing.md`. Inter-chain pauses remain
-dependent on #18 public multi-record planning. Next: #18 shared
-multi-record planning and inter-chain pause semantics; keep existing
-text entry points and ABI layouts intact.
+See `2026-12-02-native-punctuation-timing.md`. #18 public multi-record
+and tagged group-speak planning, plus the remaining #19 inter-chain
+timing control, are implemented in the additive native ABI and CLI.
+See `2026-12-02-native-dialogue.md`. Next: #33/35 frame-derived alignment
+and streaming timing events, building on the absolute sample offsets;
+do not conflate sample offsets with completed word/phone alignment.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.

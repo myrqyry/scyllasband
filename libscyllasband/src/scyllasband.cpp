@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <limits>
 #include <string>
 
 using namespace scyllasband;
@@ -67,15 +68,17 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::invalid_argument(message);
 }
 
-SynthesisOptions options_from(const ScyllasBandRequest* request) {
+SynthesisOptions options_from(const ScyllasBandRequest* request, bool common_only = false) {
     require(request != nullptr, "request is required");
-    require(request->voice_id != nullptr && request->voice_id[0] != '\0', "request.voice_id is required");
     SynthesisOptions options;
-    options.text = request->text ? request->text : "";
-    options.voice = request->voice_id;
-    options.language = request->language ? request->language : "";
-    options.has_delivery = request->delivery != nullptr;
-    options.delivery_spec = request->delivery ? request->delivery : "";
+    if (!common_only) {
+        require(request->voice_id != nullptr && request->voice_id[0] != '\0', "request.voice_id is required");
+        options.text = request->text ? request->text : "";
+        options.voice = request->voice_id;
+        options.language = request->language ? request->language : "";
+        options.has_delivery = request->delivery != nullptr;
+        options.delivery_spec = request->delivery ? request->delivery : "";
+    }
     options.speed = request->speed;
     options.steps = request->steps;
     switch (request->sampler) {
@@ -101,6 +104,28 @@ void apply_timing(SynthesisOptions& options, const ScyllasBandTiming* timing) {
     require(std::isfinite(timing->punctuation_pause_ms) && timing->punctuation_pause_ms >= 0 &&
             timing->punctuation_pause_ms <= 500, "punctuation_pause_ms must be finite and within 0–500");
     options.punctuation_pause_ms = timing->punctuation_pause_ms;
+}
+
+std::vector<SpeechRecord> records_from(const ScyllasBandRecord* records, uint32_t count) {
+    require(count == 0 || records != nullptr, "records are required");
+    require(count <= static_cast<uint32_t>(std::numeric_limits<int>::max()), "Too many records");
+    std::vector<SpeechRecord> result;
+    result.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& r = records[i];
+        result.push_back({r.text ? r.text : "", r.voice_id ? r.voice_id : "", r.language ? r.language : "",
+                          r.delivery ? std::optional<std::string>(r.delivery) : std::nullopt});
+    }
+    return result;
+}
+
+SynthesisOptions record_options(const ScyllasBandRequest* common, const ScyllasBandTiming* timing, double pause) {
+    auto options = options_from(common, true);
+    apply_timing(options, timing);
+    require(std::isfinite(pause) && pause >= 0 && pause <= 60000, "inter_chain_pause_ms must be finite and within 0–60000");
+    options.inter_chain_pause_ms = pause;
+    options.sample_offsets = true;
+    return options;
 }
 
 ChunkNoiseFn test_noise(ScyllasBandRuntime* runtime) {
@@ -365,6 +390,126 @@ ScyllasBandStatus scyllasband_synthesize_stream_with_timing(ScyllasBandRuntime* 
             out.sample_rate = engine.sample_rate();
             return callback(&out, user_data) == 0;
         }, test_noise(runtime));
+    });
+}
+
+ScyllasBandStatus scyllasband_plan_records_json(ScyllasBandRuntime* runtime, const ScyllasBandRecord* records,
+                                                 uint32_t count, int32_t normalize_text, char** out_json) {
+    return guarded([&] {
+        require(runtime != nullptr && out_json != nullptr, "runtime and out_json are required");
+        *out_json = nullptr;
+        const auto rows = records_from(records, count);
+        std::lock_guard<std::mutex> lock(runtime->mutex);
+        *out_json = copy_string(plan_records(*runtime->engine, rows, normalize_text != 0).to_json().dump());
+    });
+}
+
+static std::vector<SpeechRecord> group_rows(const ScyllasBandRequest* request) {
+    require(request != nullptr, "request is required");
+    return parse_group_records({request->text ? request->text : "", request->voice_id ? request->voice_id : "",
+        request->language ? request->language : "", request->delivery ? std::optional<std::string>(request->delivery) : std::nullopt});
+}
+
+// Shared implementation for structured records and group markup; callers hold no lock.
+static void render_rows(ScyllasBandRuntime* runtime, const std::vector<SpeechRecord>& rows,
+                        SynthesisOptions options, uint64_t generation, ScyllasBandAudio* out_audio) {
+    std::lock_guard<std::mutex> lock(runtime->mutex);
+    Engine& engine = *runtime->engine;
+    engine.begin_request(generation);
+    options.pipeline = runtime->pipeline;
+    const auto plan = plan_records(engine, rows, options.normalize);
+    std::vector<float> samples;
+    auto metadata = synthesize_plan_stream(engine, plan, options, [&](const StreamEvent& event) {
+        if (event.type == StreamEvent::kAudio) samples.insert(samples.end(), event.audio->begin(), event.audio->end());
+        return true;
+    }, test_noise(runtime));
+    metadata.set("backend", Json(engine.backend_name()));
+    metadata.set("accelerator", Json(engine.accelerator()));
+    metadata.set("sample_count", Json(samples.size()));
+    metadata.set("inter_chain_pause_ms", Json(options.inter_chain_pause_ms));
+    metadata.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
+    metadata.set("steps", Json(options.steps > 0 ? options.steps : engine.default_steps()));
+    metadata.set("sampler", Json(options.sampler.empty() ? engine.default_sampler() : options.sampler));
+    metadata.set("speed", Json(options.speed));
+    // Allocate both results before publishing ownership to the caller.
+    std::unique_ptr<char, decltype(&std::free)> json(copy_string(metadata.dump()), &std::free);
+    out_audio->samples = copy_floats(samples);
+    out_audio->sample_count = static_cast<int64_t>(samples.size());
+    out_audio->sample_rate = engine.sample_rate();
+    out_audio->metadata_json = json.release();
+}
+
+static void stream_rows(ScyllasBandRuntime* runtime, const std::vector<SpeechRecord>& rows,
+                         SynthesisOptions options, uint64_t generation, ScyllasBandEventCallback callback, void* user_data) {
+    std::lock_guard<std::mutex> lock(runtime->mutex);
+    Engine& engine = *runtime->engine;
+    engine.begin_request(generation);
+    options.pipeline = runtime->pipeline;
+    synthesize_plan_stream(engine, plan_records(engine, rows, options.normalize), options, [&](const StreamEvent& event) {
+        const std::string metadata = event.metadata.dump();
+        ScyllasBandEvent out{};
+        out.type = static_cast<ScyllasBandEventType>(event.type);
+        out.chunk_index = event.chunk ? event.chunk->index : -1;
+        out.chunk_count = event.chunk_count;
+        out.chunk_id = event.chunk ? event.chunk->chunk_id.c_str() : nullptr;
+        out.metadata_json = metadata.c_str();
+        out.samples = event.audio ? event.audio->data() : nullptr;
+        out.sample_count = event.audio ? static_cast<int64_t>(event.audio->size()) : 0;
+        out.sample_rate = engine.sample_rate();
+        return callback(&out, user_data) == 0;
+    }, test_noise(runtime));
+}
+
+ScyllasBandStatus scyllasband_synthesize_records(ScyllasBandRuntime* runtime, const ScyllasBandRecord* records,
+    uint32_t count, const ScyllasBandRequest* common, const ScyllasBandTiming* timing, double pause, ScyllasBandAudio* out_audio) {
+    return guarded([&] {
+        require(runtime != nullptr && out_audio != nullptr, "runtime and out_audio are required");
+        *out_audio = ScyllasBandAudio{};
+        const auto generation = runtime->engine->cancel_generation();
+        const auto options = record_options(common, timing, pause);
+        render_rows(runtime, records_from(records, count), options, generation, out_audio);
+    });
+}
+
+ScyllasBandStatus scyllasband_synthesize_records_stream(ScyllasBandRuntime* runtime, const ScyllasBandRecord* records,
+    uint32_t count, const ScyllasBandRequest* common, const ScyllasBandTiming* timing, double pause,
+    ScyllasBandEventCallback callback, void* user_data) {
+    return guarded([&] {
+        require(runtime != nullptr && callback != nullptr, "runtime and callback are required");
+        const auto generation = runtime->engine->cancel_generation();
+        const auto options = record_options(common, timing, pause);
+        stream_rows(runtime, records_from(records, count), options, generation, callback, user_data);
+    });
+}
+
+ScyllasBandStatus scyllasband_plan_group_json(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request, char** out_json) {
+    return guarded([&] {
+        require(runtime != nullptr && out_json != nullptr, "runtime and out_json are required");
+        *out_json = nullptr;
+        const auto rows = group_rows(request);
+        std::lock_guard<std::mutex> lock(runtime->mutex);
+        *out_json = copy_string(plan_records(*runtime->engine, rows, request->normalize_text != 0).to_json().dump());
+    });
+}
+
+ScyllasBandStatus scyllasband_synthesize_group(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
+    const ScyllasBandTiming* timing, double pause, ScyllasBandAudio* out_audio) {
+    return guarded([&] {
+        require(runtime != nullptr && out_audio != nullptr, "runtime and out_audio are required");
+        *out_audio = ScyllasBandAudio{};
+        const auto generation = runtime->engine->cancel_generation();
+        const auto options = record_options(request, timing, pause);
+        render_rows(runtime, group_rows(request), options, generation, out_audio);
+    });
+}
+
+ScyllasBandStatus scyllasband_synthesize_group_stream(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
+    const ScyllasBandTiming* timing, double pause, ScyllasBandEventCallback callback, void* user_data) {
+    return guarded([&] {
+        require(runtime != nullptr && callback != nullptr, "runtime and callback are required");
+        const auto generation = runtime->engine->cancel_generation();
+        const auto options = record_options(request, timing, pause);
+        stream_rows(runtime, group_rows(request), options, generation, callback, user_data);
     });
 }
 

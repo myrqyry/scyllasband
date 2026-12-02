@@ -53,3 +53,6 @@ No downstream installation, model or live voice setting changes.
 
 Final CTest: 15/15 passed, including the real-bundle reference parity harness.
 CLI smoke: 52,224 samples, timing metadata confirmed.
+
+Follow-up: #18 and independent inter-chain pauses are implemented in
+2026-12-02-native-dialogue.md; the limitations above describe the earlier checkpoint.

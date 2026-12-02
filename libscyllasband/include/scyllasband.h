@@ -105,6 +105,15 @@ typedef struct {
     double punctuation_pause_ms;  /* finite 0..500, relative to a 260 ms statement floor at speed 1 */
 } ScyllasBandTiming;
 
+/* A text record with its own speaker, locale and delivery. Strings borrowed
+   for the duration of the call. Voice is required; language/delivery optional. */
+typedef struct {
+    const char* text;
+    const char* voice_id;
+    const char* language;
+    const char* delivery;
+} ScyllasBandRecord;
+
 SCYLLASBAND_API void scyllasband_timing_init(ScyllasBandTiming* timing);
 
 typedef struct {
@@ -188,6 +197,34 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_with_timing(ScyllasBand
     const ScyllasBandRequest* request, const ScyllasBandTiming* timing, ScyllasBandAudio* out_audio);
 SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_stream_with_timing(ScyllasBandRuntime* runtime,
     const ScyllasBandRequest* request, const ScyllasBandTiming* timing, ScyllasBandEventCallback callback, void* user_data);
+
+/* Multi-record requests use the same planner/streamer as text requests.
+   The common request supplies speed, steps, sampler, seed, temperature and
+   normalize_text only; text/voice_id/language/delivery are ignored.
+   Adjacent records with matching resolved voice/language/delivery share a chain.
+   Inter-chain pause is independent of punctuation timing, finite 0..60000 ms;
+   zeros are prepended to the next chain's first audio event, never at the ends.
+   Audio metadata contains absolute sample_start, speech_sample_start,
+   pause_samples and exclusive sample_end. No ABI layout changes. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_plan_records_json(ScyllasBandRuntime* runtime,
+    const ScyllasBandRecord* records, uint32_t count, int32_t normalize_text, char** out_json);
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records(ScyllasBandRuntime* runtime,
+    const ScyllasBandRecord* records, uint32_t count, const ScyllasBandRequest* common,
+    const ScyllasBandTiming* timing, double inter_chain_pause_ms, ScyllasBandAudio* out_audio);
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records_stream(ScyllasBandRuntime* runtime,
+    const ScyllasBandRecord* records, uint32_t count, const ScyllasBandRequest* common,
+    const ScyllasBandTiming* timing, double inter_chain_pause_ms, ScyllasBandEventCallback callback, void* user_data);
+
+/* Group-speak markup uses request.text and optional default voice/language/delivery.
+   Tags [voice], [language], [voice:language:delivery] apply within each line,
+   resetting to the defaults at the next line. The same record planner is used. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_plan_group_json(ScyllasBandRuntime* runtime,
+    const ScyllasBandRequest* request, char** out_json);
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_group(ScyllasBandRuntime* runtime,
+    const ScyllasBandRequest* request, const ScyllasBandTiming* timing, double inter_chain_pause_ms, ScyllasBandAudio* out_audio);
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_group_stream(ScyllasBandRuntime* runtime,
+    const ScyllasBandRequest* request, const ScyllasBandTiming* timing, double inter_chain_pause_ms,
+    ScyllasBandEventCallback callback, void* user_data);
 
 /* Stops requests already issued on `runtime` (running or waiting for it); later requests are unaffected.
    LiteRT CPU can poll during a compiled invocation; other backends/delegated kernels may stop only

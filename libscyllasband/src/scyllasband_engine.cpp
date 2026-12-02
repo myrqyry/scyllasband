@@ -11,6 +11,8 @@
 #include <iterator>
 #include <random>
 #include <set>
+#include <tuple>
+#include <limits>
 
 namespace scyllasband {
 
@@ -527,46 +529,133 @@ Json Plan::to_json() const {
     Json out{Json::Object{}};
     out.set("source_kind", Json("text"));
     Json::Array items;
-    std::vector<std::string> chains;
+    std::set<std::string> chains;
     for (const PlanChunk& chunk : chunks) {
         items.push_back(chunk.to_json());
-        if (std::find(chains.begin(), chains.end(), chunk.chain_id) == chains.end()) chains.push_back(chunk.chain_id);
+        chains.insert(chunk.chain_id);
     }
     out.set("chunks", Json(std::move(items)));
     out.set("chains", Json(chains.size()));
     return out;
 }
 
-Plan plan_text(Engine& engine, const SynthesisOptions& options) {
-    std::string voice = unicode::encode(unicode::strip(unicode::decode(options.voice)));
-    if (voice.empty()) throw std::invalid_argument("Record 1 has no voice");
-    const std::string language = engine.resolve_language(voice, options.language);
-    const Delivery delivery = Delivery::parse(options.has_delivery ? options.delivery_spec.c_str() : nullptr);
-    char chain_id[32];
-    std::snprintf(chain_id, sizeof(chain_id), "chain_%03d", 1);
+Plan plan_records(Engine& engine, const std::vector<SpeechRecord>& records, bool normalize) {
+    if (records.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::invalid_argument("Too many records");
     Plan plan;
-    std::vector<Text> paragraphs = split_paragraphs(unicode::decode(options.text));
-    for (std::size_t p = 0; p < paragraphs.size(); ++p) {
-        std::string paragraph = unicode::encode(paragraphs[p]);
-        Text spoken = options.normalize ? unicode::decode(normalize_spoken_text(paragraph, language)) : paragraphs[p];
-        std::vector<Text> sentences = split_sentences(spoken);
-        for (std::size_t s = 0; s < sentences.size(); ++s) {
-            PlanChunk chunk;
-            chunk.index = static_cast<int>(plan.chunks.size());
-            char chunk_id[32];
-            std::snprintf(chunk_id, sizeof(chunk_id), "chunk_%04d", chunk.index + 1);
-            chunk.chunk_id = chunk_id;
-            chunk.chain_id = chain_id;
-            chunk.voice = voice;
-            chunk.language = language;
-            chunk.delivery = delivery;
-            chunk.text = unicode::encode(sentences[s]);
-            chunk.source_text = unicode::encode(unicode::strip(paragraphs[p]));
-            chunk.paragraph_end = s == sentences.size() - 1 && p < paragraphs.size() - 1;
-            plan.chunks.push_back(std::move(chunk));
+    std::optional<std::tuple<std::string, std::string, std::string>> chain_key;
+    int chain_serial = 0;
+    for (std::size_t r = 0; r < records.size(); ++r) {
+        const auto& record = records[r];
+        const std::string voice = unicode::encode(unicode::strip(unicode::decode(record.voice)));
+        if (voice.empty()) throw std::invalid_argument("Record " + std::to_string(r + 1) + " has no voice");
+        const std::string language = engine.resolve_language(voice, record.language);
+        const Delivery delivery = Delivery::parse(record.delivery ? record.delivery->c_str() : nullptr);
+        const auto key = std::make_tuple(voice, language, delivery.spec());
+        if (chain_key != key) {
+            chain_key = key;
+            ++chain_serial;
+        }
+        char chain_id[32];
+        std::snprintf(chain_id, sizeof(chain_id), "chain_%03d", chain_serial);
+        const auto paragraphs = split_paragraphs(unicode::decode(record.text));
+        for (std::size_t p = 0; p < paragraphs.size(); ++p) {
+            const std::string paragraph = unicode::encode(paragraphs[p]);
+            const Text spoken = normalize ? unicode::decode(normalize_spoken_text(paragraph, language)) : paragraphs[p];
+            const auto sentences = split_sentences(spoken);
+            for (std::size_t j = 0; j < sentences.size(); ++j) {
+                if (plan.chunks.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max()))
+                    throw std::invalid_argument("Too many sentences");
+                PlanChunk chunk;
+                chunk.index = static_cast<int>(plan.chunks.size());
+                chunk.record_index = static_cast<int>(r);
+                char chunk_id[32];
+                std::snprintf(chunk_id, sizeof(chunk_id), "chunk_%04d", chunk.index + 1);
+                chunk.chunk_id = chunk_id;
+                chunk.chain_id = chain_id;
+                chunk.voice = voice;
+                chunk.language = language;
+                chunk.delivery = delivery;
+                chunk.text = unicode::encode(sentences[j]);
+                chunk.source_text = unicode::encode(unicode::strip(paragraphs[p]));
+                chunk.paragraph_end = j == sentences.size() - 1 && p < paragraphs.size() - 1;
+                plan.chunks.push_back(std::move(chunk));
+            }
         }
     }
     return plan;
+}
+
+std::vector<SpeechRecord> parse_group_records(const SpeechRecord& defaults) {
+    // Python splitlines semantics, including CRLF and Unicode line separators.
+    const Text text = unicode::decode(defaults.text);
+    auto newline = [](char32_t c) {
+        return c == U'\n' || c == U'\r' || c == U'\v' || c == U'\f' ||
+               c == 0x1c || c == 0x1d || c == 0x1e || c == 0x85 || c == 0x2028 || c == 0x2029;
+    };
+    // Match the reference's ASCII tag alphabet with a linear scan; unlike
+    // recursive regex engines it also handles arbitrarily long labels safely.
+    auto tag_char = [](unsigned char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+               (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+               c == '.' || c == ',' || c == ':' || c == '=';
+    };
+    static const std::set<std::string> languages{"en", "en_us", "en_gb", "es", "it", "de", "fr", "vi"};
+    std::vector<SpeechRecord> rows;
+    std::size_t from = 0;
+    int line_number = 0;
+    while (from < text.size()) {
+        std::size_t end = from;
+        while (end < text.size() && !newline(text[end])) ++end;
+        const auto line = unicode::encode(unicode::strip(text.substr(from, end - from)));
+        from = end + 1;
+        if (end < text.size() && text[end] == U'\r' && from < text.size() && text[from] == U'\n') ++from;
+        ++line_number;
+        if (line.empty()) continue;
+        SpeechRecord active{"", defaults.voice, defaults.language, defaults.delivery};
+        auto append = [&](std::string piece) {
+            piece = unicode::encode(unicode::strip(unicode::decode(piece)));
+            if (piece.empty()) return;
+            if (active.voice.empty()) throw std::invalid_argument("Group-speak line " + std::to_string(line_number) +
+                                                                  " needs a [voice] label or voice default");
+            rows.push_back({std::move(piece), active.voice, active.language, active.delivery});
+        };
+        std::size_t position = 0, search = 0;
+        while (true) {
+            const auto start = line.find('[', search);
+            if (start == std::string::npos) break;
+            auto close = start + 1;
+            while (close < line.size() && tag_char(line[close])) ++close;
+            if (close == start + 1 || close == line.size() || line[close] != ']') {
+                search = close;
+                continue;
+            }
+            append(line.substr(position, start - position));
+            const std::string label = line.substr(start + 1, close - start - 1);
+            const auto colon = label.find(':');
+            if (colon != std::string::npos) {
+                const auto second = label.find(':', colon + 1);
+                const auto voice = label.substr(0, colon);
+                const auto language = label.substr(colon + 1, second == std::string::npos ? second : second - colon - 1);
+                if (!voice.empty()) active.voice = voice;
+                if (!language.empty()) active.language = language;
+                if (second != std::string::npos && second + 1 < label.size())
+                    active.delivery = Delivery::parse(label.substr(second + 1).c_str()).spec();
+            } else if (languages.count(label)) {
+                active.language = label;
+            } else {
+                active.voice = label;
+            }
+            position = search = close + 1;
+        }
+        append(line.substr(position));
+    }
+    return rows;
+}
+
+Plan plan_text(Engine& engine, const SynthesisOptions& options) {
+    return plan_records(engine, {{options.text, options.voice, options.language,
+        options.has_delivery ? std::optional<std::string>(options.delivery_spec) : std::nullopt}}, options.normalize);
 }
 
 namespace {
@@ -806,6 +895,8 @@ StreamSettings stream_settings(const Engine& engine, const SynthesisOptions& opt
     if (!(options.speed > 0.0) || !std::isfinite(options.speed)) throw std::invalid_argument("speed must be positive");
     if (!std::isfinite(options.punctuation_pause_ms) || options.punctuation_pause_ms < 0 || options.punctuation_pause_ms > 500)
         throw std::invalid_argument("punctuation_pause_ms must be finite and within 0–500");
+    if (!std::isfinite(options.inter_chain_pause_ms) || options.inter_chain_pause_ms < 0 || options.inter_chain_pause_ms > 60000)
+        throw std::invalid_argument("inter_chain_pause_ms must be finite and within 0–60000");
     if (options.steps < 0) throw std::invalid_argument("steps must be positive");
     if (!std::isfinite(options.temperature)) throw std::invalid_argument("temperature must be finite");
     return StreamSettings{sampler, options.steps > 0 ? options.steps : engine.default_steps()};
@@ -872,7 +963,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
     const int chunk_count = static_cast<int>(plan.chunks.size());
     const bool pipeline = options.pipeline && engine.supports_pipeline() && !chunk_noise;
     auto send = [&](StreamEvent event) {
-        if (pipeline) engine.check_cancelled();
+        engine.check_cancelled();
         event.chunk_count = chunk_count;
         if (!emit(event)) throw CancelledError();
     };
@@ -881,6 +972,9 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
     const std::size_t D = static_cast<std::size_t>(engine.latent_dim());
     const int64_t keep = std::max(engine.prefix_frames(), engine.decode_context());
     int spoken = 0;
+    int64_t sample_offset = 0;
+    std::string previous_chain;
+    const auto chain_pause_samples = static_cast<int64_t>(engine.sample_rate() * options.inter_chain_pause_ms / 1000.0);
     std::optional<double> first_audio_ms;
     Json chunk_metadata{Json::Array{}};
     std::random_device entropy;
@@ -962,6 +1056,11 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             const auto& seed = current.seed;
             std::vector<float> audio = engine.decode(result.latents, result.frames, chunk.voice, chunk.language,
                                                       current.left, current.left_frames);
+            const int64_t pause = !previous_chain.empty() && previous_chain != chunk.chain_id ? chain_pause_samples : 0;
+            if (pause > 0) audio.insert(audio.begin(), static_cast<std::size_t>(pause), 0.0f);
+            previous_chain = chunk.chain_id;
+            if (audio.size() > static_cast<uint64_t>(std::numeric_limits<int64_t>::max() - sample_offset))
+                throw std::overflow_error("Audio sample count exceeds int64");
             ++spoken;
             if (!first_audio_ms) first_audio_ms = elapsed_ms(started);
             Json metadata{Json::Object{}};
@@ -970,6 +1069,13 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             metadata.set("seed", seed ? Json(static_cast<int64_t>(*seed)) : Json());
             metadata.set("first_audio_ms", Json(round1(*first_audio_ms)));
             if (options.punctuation_pause_ms > 0) metadata.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
+            if (options.sample_offsets) {
+                metadata.set("sample_start", Json(sample_offset));
+                metadata.set("pause_samples", Json(pause));
+                metadata.set("speech_sample_start", Json(sample_offset + pause));
+                metadata.set("sample_end", Json(sample_offset + static_cast<int64_t>(audio.size())));
+            }
+            sample_offset += static_cast<int64_t>(audio.size());
             chunk_metadata.push(metadata);
             send(StreamEvent{StreamEvent::kAudio, &chunk, 0, &audio, metadata});
             if (pipeline) {
@@ -984,6 +1090,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
     }
     Json summary{Json::Object{}};
     summary.set("chunks", Json(spoken));
+    if (options.sample_offsets) summary.set("sample_count", Json(sample_offset));
     summary.set("first_audio_ms", first_audio_ms ? Json(round1(*first_audio_ms)) : Json());
     summary.set("elapsed_ms", Json(round1(elapsed_ms(started))));
     send(StreamEvent{StreamEvent::kDone, nullptr, 0, nullptr, summary});
