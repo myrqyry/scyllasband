@@ -249,9 +249,15 @@ G2P::Prediction G2P::predict_repaired(const Text& text, const std::string& langu
         }
     }
     if (!cached) {
-        Prediction alone = predict_raw(word, language);
-        apply_overrides(alone, word, language);
-        isolated = alone.phones;
+        // Preserve the isolated reference cache without predicting the same input twice.
+        const bool ascii = std::all_of(text.begin(), text.end(), [](char32_t c) { return c < 128; });
+        if (text == word || (ascii && lowercase_ && lower(text) == word)) {
+            isolated = prediction.phones;
+        } else {
+            Prediction alone = predict_raw(word, language);
+            apply_overrides(alone, word, language);
+            isolated = std::move(alone.phones);
+        }
         word_cache_.emplace_front(key, isolated);
         if (word_cache_.size() > kCacheSize) word_cache_.pop_back();
     }

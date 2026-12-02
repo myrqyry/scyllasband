@@ -323,6 +323,25 @@ class StreamingTargetTest(unittest.TestCase):
         events = [e for e in synthesize_plan_stream(engine, plan, StreamOptions(steps=1, seed=0)) if e.type == "audio_chunk"]
         return [(e.chunk.chunk_id, e.chunk.text, e.metadata["latent_frames"]) for e in events]
 
+    def test_single_target_reuses_measured_durations(self):
+        engine = _fake_engine(chunking=dict(min_target_frames=6, max_target_frames=12))
+        plan = plan_records(records_from_text("ab.", voice="scylla", language=None),
+                            resolve_language=lambda voice, language: "en_us")
+        events = [e for e in synthesize_plan_stream(engine, plan, StreamOptions(steps=1, seed=0))
+                  if e.type == "audio_chunk"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].metadata["latent_frames"], 4)
+        self.assertEqual(sum(c["name"] == "duration_predictor" for c in engine._fake.calls), 1)
+
+    def test_isolated_word_prediction_is_not_repeated(self):
+        engine = _fake_engine()
+        single = engine.phonemize("ab.", language="en_us")
+        self.assertEqual(single["phones"], ["<sil>", "a", "b", "<end_stmt>", "<sil>"])
+        self.assertEqual(sum(c["name"].startswith("g2p") for c in engine._fake.calls), 1)
+        # The first prediction also supplies the reference for a later multi-word segment.
+        engine.phonemize("ab ab.", language="en_us")
+        self.assertEqual(sum(c["name"].startswith("g2p") for c in engine._fake.calls), 2)
+
     def test_short_sentences_join_the_following_ones_until_long_enough(self):
         self.assertEqual(self.targets(records_from_text("ab. ab. ab ab ab. ab ab.", voice="scylla", language=None)),
                          [("chunk_0001+chunk_0002", "ab. ab.", 7), ("chunk_0003", "ab ab ab.", 10), ("chunk_0004", "ab ab.", 7)])

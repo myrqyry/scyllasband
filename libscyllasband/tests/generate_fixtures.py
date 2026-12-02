@@ -214,6 +214,7 @@ def normalizer_cases() -> list[dict]:
               "e-mail, X-ray, T-shirt and A - B.", "Café café 2024-03-07.", "It's 3.14159 or 2,718.28 or 1,000,000.", "x = 5 and 20°",
               "12345678901234567890123 and ٣٤", "D.J. Stumpy charged $99.99. I met J.K. Rowling.", "He moved to the U.S. Then he left.",
               "She lives in the U.S.", 'Call me at 9 a.m. "Sure," he said.']
+    corpus.extend(["* * * * * The Pool of Tears. It was *very* odd.*", "one*two **three**", "one*-*two"])
     cases = []
     for language in ("en_us", "en_gb", "es", "it", "fr", "de", "vi"):
         for text in corpus:

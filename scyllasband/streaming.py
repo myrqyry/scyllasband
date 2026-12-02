@@ -245,8 +245,8 @@ def _next_target(engine: Engine, stream: _ChainStream, start: int, first: bool,
                 and all(kind not in SENTENCE_STOPS for _, kind in stops)):
             window *= 2                 # no sentence end in view yet: widen before measuring
             continue
-        _, durations = measure(stops[-1][0])
-        reach = np.cumsum(durations)
+        measured_sentence, measured_durations = measure(stops[-1][0])
+        reach = np.cumsum(measured_durations)
         frames = {i: int(reach[i - start]) for i, _ in stops}
         # The first target widens its window until a sentence end past the minimum is in view.
         if not first or window >= WINDOW_PHONES or stream.at_end(stops[-1][0]) or any(
@@ -260,7 +260,9 @@ def _next_target(engine: Engine, stream: _ChainStream, start: int, first: bool,
             break
     while True:
         end = _choose(candidates, frames, first, shortest, longest)
-        sentence, durations = measure(end)
+        # The final window measurement used exactly the same sentence and context.
+        sentence, durations = ((measured_sentence, measured_durations)
+                               if end == stops[-1][0] else measure(end))
         earlier = [c for c in candidates if c[0] < end]
         if sum(durations) <= longest or not earlier:
             return end, sentence, durations

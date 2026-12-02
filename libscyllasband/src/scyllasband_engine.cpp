@@ -713,6 +713,7 @@ Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool 
     };
     std::size_t window = first ? kFirstWindowPhones : kWindowPhones;
     std::vector<TargetCandidate> stops;
+    Target measured;
     while (true) {
         stream.extend(start + window + 2);
         const std::size_t last = std::min(stream.phones().size() - 1, start + window);
@@ -726,7 +727,7 @@ Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool 
             window *= 2;  // no sentence end in view yet: widen before measuring
             continue;
         }
-        const Target measured = measure(stops.back().index);
+        measured = measure(stops.back().index);
         int64_t reach = 0;
         std::size_t position = start;
         for (TargetCandidate& stop : stops) {
@@ -747,7 +748,8 @@ Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool 
     }
     while (true) {
         const std::size_t end = choose_target(candidates, first, shortest, longest);
-        Target target = measure(end);
+        // Reuse only the exact measured boundary; earlier cuts have different context.
+        Target target = end == measured.end ? std::move(measured) : measure(end);
         std::vector<TargetCandidate> earlier;
         for (const TargetCandidate& c : candidates) {
             if (c.index < end) earlier.push_back(c);

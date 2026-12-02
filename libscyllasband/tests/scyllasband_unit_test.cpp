@@ -195,13 +195,15 @@ void unicode_suite(const Json& fixture) {
 // frames * 512 - 256 samples of 0.1.
 class FakeGraph : public Graph {
 public:
-    FakeGraph(std::string name, float frames_per_phone, const Json& tokenizer, std::shared_ptr<int> vector_calls = nullptr)
-        : name_(std::move(name)), frames_per_phone_(frames_per_phone), vector_calls_(std::move(vector_calls)) {
+    FakeGraph(std::string name, float frames_per_phone, const Json& tokenizer, std::shared_ptr<int> vector_calls = nullptr,
+              std::shared_ptr<std::map<std::string, int>> graph_calls = nullptr)
+        : name_(std::move(name)), frames_per_phone_(frames_per_phone), vector_calls_(std::move(vector_calls)), graph_calls_(std::move(graph_calls)) {
         for (const auto& [symbol, id] : tokenizer.get("text_symbols").items()) text_[id.integer()] = symbol;
         for (const auto& [id, symbol] : tokenizer.get("phoneme_symbols").items()) phonemes_[symbol.str()] = std::stoll(id);
     }
 
     GraphOutput run(const std::vector<TensorView>& inputs) override {
+        if (graph_calls_) ++(*graph_calls_)[name_];
         const TensorView& first = inputs.front();
         std::size_t count = 1;
         for (int64_t dim : first.shape) count *= static_cast<std::size_t>(dim);
@@ -243,23 +245,27 @@ private:
     std::string name_;
     float frames_per_phone_;
     std::shared_ptr<int> vector_calls_;
+    std::shared_ptr<std::map<std::string, int>> graph_calls_;
     std::map<int64_t, std::string> text_;
     std::map<std::string, int64_t> phonemes_;
 };
 
 class FakeBackend : public Backend {
 public:
-    FakeBackend(float frames_per_phone, Json tokenizer, std::shared_ptr<int> vector_calls = nullptr)
-        : frames_per_phone_(frames_per_phone), tokenizer_(std::move(tokenizer)), vector_calls_(std::move(vector_calls)) {}
+    FakeBackend(float frames_per_phone, Json tokenizer, std::shared_ptr<int> vector_calls = nullptr,
+                std::shared_ptr<std::map<std::string, int>> graph_calls = nullptr)
+        : frames_per_phone_(frames_per_phone), tokenizer_(std::move(tokenizer)), vector_calls_(std::move(vector_calls)),
+          graph_calls_(std::move(graph_calls)) {}
     const char* name() const override { return "onnx"; }
     std::unique_ptr<Graph> open(const std::string& component, const Json&) override {
-        return std::make_unique<FakeGraph>(component, frames_per_phone_, tokenizer_, vector_calls_);
+        return std::make_unique<FakeGraph>(component, frames_per_phone_, tokenizer_, vector_calls_, graph_calls_);
     }
 
 private:
     float frames_per_phone_;
     Json tokenizer_;
     std::shared_ptr<int> vector_calls_;
+    std::shared_ptr<std::map<std::string, int>> graph_calls_;
 };
 
 // The fake bundle's files, written to a temporary directory for the engine to load.
@@ -343,6 +349,25 @@ void targets_suite(const Json& fixture) {
         options.steps = 1;
         options.sampler = "heun";
         options.seed = 0;
+        if (c.get("name").str() == "chains") {
+            auto counts = std::make_shared<std::map<std::string, int>>();
+            Engine isolated(backend, std::make_unique<FakeBackend>(1.0f, tokenizer, nullptr, counts));
+            Plan single;
+            single.chunks.push_back(plan.chunks.front());
+            int audio_chunks = 0;
+            synthesize_plan_stream(isolated, single, options, [&](const StreamEvent& event) {
+                if (event.type == StreamEvent::kAudio) {
+                    ++audio_chunks;
+                    expect(event.metadata.get("latent_frames").integer() == 4, "single-word target frames");
+                }
+                return true;
+            });
+            expect(audio_chunks == 1, "single-word target emitted once");
+            expect(counts->at("duration_predictor") == 1, "reuse measured target duration");
+            expect(counts->at("g2p") == 1, "single word avoids repeated G2P");
+            isolated.phonemize("ab ab.", "en_us");
+            expect(counts->at("g2p") == 2, "single word seeds terminal reference cache");
+        }
         std::vector<Json> spoken;
         try {
             synthesize_plan_stream(engine, plan, options, [&](const StreamEvent& event) {
