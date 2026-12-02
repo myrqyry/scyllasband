@@ -190,6 +190,12 @@ PYTHONPATH=.. python tests/parity_harness.py --library build/litert/libscyllasba
 Configure with `-DSCYLLASBAND_PARITY_BUNDLE=<bundle> -DSCYLLASBAND_PARITY_PYTHON=<python>` to run it under
 `ctest` as `scyllasband_parity`.
 
+With a LiteRT parity bundle configured, CTest also runs `scyllasband_litert_binding`: real-model
+PCM comparison against full input writes for all four unfused solvers, request isolation, ordinary-call
+and failed-write invalidation, and cancellation between evaluations. The native CPU backend binds the
+14 invariant estimator inputs once per synthesis target; GPU/auto and other backends retain the full
+write path. A scoped binding is never valid across synthesis targets or a failed invocation.
+
 The Unicode tables in `src/scyllasband_unicode_tables.inc` are pinned to Unicode 15.0.0 (CPython 3.12).
 Regenerate them with `python3.12 tools/generate_unicode_tables.py`, and use the same Python version to
 regenerate the fixtures and run exhaustive Unicode parity. Both generators reject a different Unicode

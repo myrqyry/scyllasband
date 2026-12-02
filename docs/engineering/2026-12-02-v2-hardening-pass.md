@@ -67,12 +67,13 @@ Fresh full real-bundle harness after all previous changes and this fix:
 
 ## Continuation
 
-Next: #1 scoped invariant input binding in native LiteRT, ensuring model
-signature ownership, request boundaries, cancellation and stale-buffer
-invalidation; count actual buffer writes and compare real PCM for successive
-targets/voices/deliveries and all solver types. Python LiteRT uses the public
-signature runner; inspect supported APIs before claiming persistent binding.
-Then #2 bounded vocoder overlap, #11–13 FD/cache/cancel and #19 native pause
+#1 native LiteRT CPU invariant binding is implemented and qualified; see
+`2026-12-02-native-scoped-flow.md` for measurement and limits. Python's
+public signature runner still rewrites inputs; do not use private LiteRT
+wrapper APIs as a silent substitute. GPU/auto and other backends retain
+the full-write behavior.
+
+Next: #2 bounded vocoder overlap, #11–13 FD/cache/cancel and #19 native pause
 floor. Use backend-specific tests and controlled latency measurements.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push

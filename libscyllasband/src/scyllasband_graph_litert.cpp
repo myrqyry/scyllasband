@@ -98,6 +98,7 @@ public:
         std::vector<LiteRtRankedTensorType> input_types;
         LiteRtRankedTensorType output_type{};
         std::vector<LiteRtTensorBuffer> inputs, outputs;
+        std::weak_ptr<BindingScope> bound_scope;
     };
 
     Signature& signature(const std::string& key) {
@@ -183,7 +184,8 @@ private:
 
 class LiteRtGraph final : public Graph {
 public:
-    LiteRtGraph(std::shared_ptr<Model> model, const std::string& signature, const Json& spec) : model_(std::move(model)) {
+    LiteRtGraph(std::shared_ptr<Model> model, const std::string& signature, const Json& spec, bool allow_reuse)
+        : model_(std::move(model)), allow_reuse_(allow_reuse) {
         std::lock_guard<std::mutex> lock(model_->mutex);
         Model::Signature& sig = model_->signature(signature);
         signature_ = signature;
@@ -210,9 +212,19 @@ public:
     }
 
     GraphOutput run(const std::vector<TensorView>& inputs) override {
+        return run_scoped(inputs, nullptr);
+    }
+
+    GraphOutput run_scoped(const std::vector<TensorView>& inputs, const std::shared_ptr<BindingScope>& scope) override {
         std::lock_guard<std::mutex> lock(model_->mutex);
         Model::Signature& sig = model_->signature(signature_);
-        for (std::size_t c = 0; c < inputs.size(); ++c) {
+        const bool reuse = allow_reuse_ && scope && sig.bound_scope.lock() == scope;
+        // Invalidate before touching buffers; exceptions and ordinary invocations cannot leave a valid binding.
+        sig.bound_scope.reset();
+        if (inputs.size() != slot_for_contract_.size() || (scope && scope->varying_inputs > inputs.size()))
+            throw std::runtime_error("LiteRT input count does not match signature '" + signature_ + "'");
+        const std::size_t writes = reuse ? scope->varying_inputs : inputs.size();
+        for (std::size_t c = 0; c < writes; ++c) {
             const std::size_t slot = slot_for_contract_.at(c);
             const TensorView& view = inputs[c];
             const LiteRtRankedTensorType& type = sig.input_types[slot];
@@ -236,6 +248,7 @@ public:
                 std::memcpy(host, view.data, bytes);
             }
             check(LiteRtUnlockTensorBuffer(sig.inputs[slot]), "unlocking an input");
+            if (scope) ++scope->input_writes;
         }
         model_->run(sig);
         GraphOutput out;
@@ -245,12 +258,14 @@ public:
         void* host = nullptr;
         check(LiteRtLockTensorBuffer(sig.outputs[0], &host, kLiteRtTensorBufferLockModeRead), "locking the output");
         std::memcpy(out.values.data(), host, out.values.size() * 4);
-        LiteRtUnlockTensorBuffer(sig.outputs[0]);
+        check(LiteRtUnlockTensorBuffer(sig.outputs[0]), "unlocking the output");
+        if (allow_reuse_ && scope) sig.bound_scope = scope;
         return out;
     }
 
 private:
     std::shared_ptr<Model> model_;
+    bool allow_reuse_;
     std::string signature_;
     std::vector<std::size_t> slot_for_contract_;
 };
@@ -299,7 +314,7 @@ public:
         if (!model) model = std::make_shared<Model>(env_, path, threads(), options_.accelerator);
         std::string signature = artifact.get("signature").str("serving_default");
         try {
-            return std::make_unique<LiteRtGraph>(model, signature, spec);
+            return std::make_unique<LiteRtGraph>(model, signature, spec, options_.accelerator == SCYLLASBAND_ACCELERATOR_CPU);
         } catch (const std::exception& error) {
             throw std::runtime_error("Cannot open " + component + ": " + error.what());
         }

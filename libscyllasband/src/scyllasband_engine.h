@@ -126,7 +126,8 @@ private:
         std::string vector_flow;  // optional: every flow step in one graph, for fused_sampler_/fused_steps_
     };
     Graph& graph(const std::string& component);
-    GraphOutput run(const std::string& component, const std::vector<TensorView>& inputs);
+    GraphOutput run(const std::string& component, const std::vector<TensorView>& inputs,
+                    const std::shared_ptr<BindingScope>& scope = nullptr);
     const Bucket& bucket(int64_t frames) const;
     void validate() const;
 

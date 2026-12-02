@@ -281,9 +281,10 @@ Graph& Engine::graph(const std::string& component) {
     return *slot;
 }
 
-GraphOutput Engine::run(const std::string& component, const std::vector<TensorView>& inputs) {
+GraphOutput Engine::run(const std::string& component, const std::vector<TensorView>& inputs,
+                        const std::shared_ptr<BindingScope>& scope) {
     if (cancel_generation_.load() != active_generation_) throw CancelledError();
-    return graph(component).run(inputs);
+    return scope ? graph(component).run_scoped(inputs, scope) : graph(component).run(inputs);
 }
 
 const Engine::Bucket& Engine::bucket(int64_t frames) const {
@@ -374,17 +375,19 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const std::
     }
     float time_value = 0.0f;
     std::vector<float> probe(D * F);
-    auto velocity = [&](const std::vector<float>& state, float time) {
-        time_value = time;
-        return run(chosen.vector_estimator,
-                   {view(DType::f32, {1, latent_dim_, frames}, state.data()), view(DType::f32, {1}, &time_value),
+    const auto scope = std::make_shared<BindingScope>(2);
+    std::vector<TensorView> estimator_inputs =
+                   {view(DType::f32, {1, latent_dim_, frames}, x.data()), view(DType::f32, {1}, &time_value),
                     view(DType::i64, {1, frames}, expanded.data()), view(DType::i64, {1}, &voice_id), view(DType::i64, {1}, &language_id),
                     view(DType::f32, {1, 5}, delivery.values), view(DType::b8, {1, 5}, delivery.present), view(DType::b8, {1, frames}, latent_mask.data()),
                     view(DType::f32, hidden.shape, hidden.values.data()), view(DType::f32, {1, latent_dim_, prefix_frames_}, prefix_latents.data()),
                     view(DType::b8, {1, prefix_frames_}, prefix_mask.data()), view(DType::i64, {1, frames}, boundary.data()),
                     view(DType::i64, {1, frames}, modifier.data()), view(DType::f32, {1, frames}, phase.data()),
-                    view(DType::f32, {1, frames}, log_duration.data()), view(DType::i64, {1, frames}, sentence_type.data())})
-            .values;
+                    view(DType::f32, {1, frames}, log_duration.data()), view(DType::i64, {1, frames}, sentence_type.data())};
+    auto velocity = [&](const std::vector<float>& state, float time) {
+        time_value = time;
+        estimator_inputs[0].data = state.data();
+        return run(chosen.vector_estimator, estimator_inputs, scope).values;
     };
     const bool fused = !chosen.vector_flow.empty() && sampler == fused_sampler_ && steps == fused_steps_;
     if (fused) {
@@ -398,13 +401,12 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const std::
                 .values;
     }
     const float dt = 1.0f / static_cast<float>(steps);
-    auto stage = [&](const std::vector<float>& source, const std::vector<float>& slope, float amount) {
-        std::vector<float> state(source.size());
+    auto stage = [&](const std::vector<float>& source, const std::vector<float>& slope, float amount) -> const std::vector<float>& {
         for (std::size_t i = 0; i < source.size(); ++i) {
             const std::size_t frame = i % F;
-            state[i] = (source[i] + slope[i] * amount) * static_cast<float>(latent_mask[frame]);
+            probe[i] = (source[i] + slope[i] * amount) * static_cast<float>(latent_mask[frame]);
         }
-        return state;
+        return probe;
     };
     for (int step = 0; step < (fused ? 0 : steps); ++step) {
         const float t = static_cast<float>(static_cast<double>(step) / steps);

@@ -23,11 +23,23 @@ struct GraphOutput {
     std::vector<float> values;
 };
 
+// One synchronous solver sequence: only the first varying_inputs may change.
+// The caller owns the scope and all invariant data until the sequence ends.
+struct BindingScope {
+    explicit BindingScope(std::size_t varying) : varying_inputs(varying) {}
+    const std::size_t varying_inputs;
+    std::size_t input_writes = 0;  // actual scoped backend writes, for qualification
+};
+
 class Graph {
 public:
     virtual ~Graph() = default;
     // `inputs` follow the component's contract input order; returns the first output.
     virtual GraphOutput run(const std::vector<TensorView>& inputs) = 0;
+    // Backends without qualified persistent buffers keep the full-input path.
+    virtual GraphOutput run_scoped(const std::vector<TensorView>& inputs, const std::shared_ptr<BindingScope>&) {
+        return run(inputs);
+    }
 };
 
 struct BackendOptions {

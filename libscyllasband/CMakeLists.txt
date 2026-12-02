@@ -160,6 +160,14 @@ if(SCYLLASBAND_BUILD_TESTS)
         # build's flavor) and SCYLLASBAND_PARITY_PYTHON (an interpreter with numpy and onnxruntime or ai-edge-litert).
         set(SCYLLASBAND_PARITY_BUNDLE "" CACHE PATH "Bundle for the parity test")
         set(SCYLLASBAND_PARITY_PYTHON "" CACHE FILEPATH "Python for the parity test")
+        if(SCYLLASBAND_PARITY_BUNDLE AND SCYLLASBAND_BACKEND STREQUAL "litert")
+            add_executable(scyllasband_litert_binding_test tests/litert_binding_test.cpp)
+            target_link_libraries(scyllasband_litert_binding_test PRIVATE scyllasband_core)
+            set_target_properties(scyllasband_litert_binding_test PROPERTIES BUILD_RPATH "${_scyllasband_sdk_library_dir}")
+            add_test(NAME scyllasband_litert_binding
+                     COMMAND scyllasband_litert_binding_test "${SCYLLASBAND_PARITY_BUNDLE}")
+            set_tests_properties(scyllasband_litert_binding PROPERTIES TIMEOUT 3600)
+        endif()
         if(SCYLLASBAND_PARITY_BUNDLE AND SCYLLASBAND_PARITY_PYTHON)
             add_test(NAME scyllasband_parity
                      COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_harness.py"
