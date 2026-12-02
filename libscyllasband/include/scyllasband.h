@@ -217,6 +217,13 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_profile_json(ScyllasBandRu
 /* Loads the graphs a short sentence needs so the first request starts quickly. voice_id may be NULL. */
 SCYLLASBAND_API ScyllasBandStatus scyllasband_warmup(ScyllasBandRuntime* runtime, const char* voice_id);
 
+/* Explicit CPU LiteRT session preparation (no inference). Names are manifest
+   component keys. Validate all names before opening any graph. A backend
+   failure/cancellation may leave earlier successfully opened sessions cached.
+   Synchronous; call between requests, not from callbacks. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_prepare_graphs(
+    ScyllasBandRuntime* runtime, const char* const* components, uint32_t count);
+
 /* The sentence plan for a request (normalized text split into sentences), without synthesizing.
    Free *out_json with scyllasband_string_free. */
 SCYLLASBAND_API ScyllasBandStatus scyllasband_plan_json(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request, char** out_json);

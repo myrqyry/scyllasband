@@ -117,6 +117,7 @@ public:
     void request_cancel() { cancellation_->generation.fetch_add(1); }
     void check_cancelled() const;
     // Only change/read profiling between requests, after lookahead joins.
+    void prepare_graphs(const std::vector<std::string>& components);
     void set_profiling(bool enabled);
     Json profile_snapshot();
     // Only the owner of a bounded speculative task may set/reset this; join before resetting.

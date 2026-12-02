@@ -121,9 +121,19 @@ Lab security audit and Apple qualification. #48/51 local doctor,
 streaming benchmark and opt-in per-component graph profiles implemented
 for Python and native. Actual CPU LiteRT baseline shows warm flow
 estimation dominates; persistent cache helps first request, not warm
-throughput. See `2026-12-02-benchmark-profiling.md`. Next: measure
-varied text and bounded G2P/cache/prefetch/warmup policies (#5/6/8/9),
-prioritizing flow compute and initialization when evidence supports it.
+throughput. See `2026-12-02-benchmark-profiling.md`.
+Varied text and G2P/cache/prefetch/warmup policies (#5/6/8/9):
+#5 hash-indexed native caches preserve 256-entry bounds and eviction
+semantics. Explicit selective CPU LiteRT graph preparation covers
+the controllable startup portion of #8. Twelve novel passages plus
+repeat pass verify exact native PCM and identical graph call counts;
+preparation shifts startup cost earlier without reducing combined
+cold latency. See `2026-12-02-varied-text-warmup.md`. Remaining #6/9
+speculative prefetch and memory pressure require further measurements.
+Linux residency snapshots show compiled model sharing dominates over
+individual bucket wrappers; do not add wrapper eviction as a presumed
+memory fix. Prioritize quality-preserving flow improvements and
+initialization where evidence supports them.
 Keep the existing live Aster/RikkaHub bundle and settings unchanged.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push

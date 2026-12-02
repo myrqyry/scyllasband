@@ -609,3 +609,27 @@ including backend copies and any lazy setup, not kernel time.
 Overlapping graph calls can sum to more than request wall time.
 The Python native facade exposes set_profiling and profile_snapshot;
 ordinary synthesis with older ABI-compatible libraries is unaffected.
+
+### Explicit graph preparation (CPU LiteRT)
+
+Applications with known workloads can open selected manifest component
+sessions during idle startup, without generating speech:
+
+```c
+const char* names[] = {"g2p", "duration_predictor", "vector_context_encoder",
+                       "vector_estimator_128", "vocoder_128"};
+scyllasband_runtime_prepare_graphs(runtime, names, 5);
+```
+
+Check the returned status. The entire name list is validated first.
+Cancellation or backend failure can leave successfully opened sessions
+cached. Preparation is synchronous and should occur between requests,
+not in a callback. It does not invoke graphs, guarantee every later
+bucket is ready, or lower total startup work. Other accelerators are
+rejected. Python native facade: `runtime.prepare_graphs(names)`.
+The existing `warmup` method still runs a short utterance.
+
+Use `python -m scyllasband benchmark ... --native-library PATH
+--prepare-graphs g2p,duration_predictor,vector_context_encoder,vector_estimator_128,vocoder_128
+--profile` (one command) to measure preparation separately from first
+audio. See the varied-text engineering baseline for the startup tradeoff.

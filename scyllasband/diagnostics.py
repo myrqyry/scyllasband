@@ -128,14 +128,14 @@ def summarize(rows):
 
 
 def benchmark(bundle, *, backend=None, native_library=None, threads=None, accelerator=None,
-              cache_dir=None, pipeline=False, profile=False, repeats=3, warmup=False,
+              cache_dir=None, pipeline=False, profile=False, repeats=3, warmup=False, prepare_graphs=None,
               text=DEFAULT_TEXT, voice="scylla", seed=5, steps=None, sampler=None, speed=1.0):
     """One new runtime: first request and subsequent warm requests, no OS cache flushing."""
     if not 1<=repeats<=30:
         raise ValueError("repeats must be 1..30")
     if not text.strip() or not math.isfinite(speed) or speed<=0:
         raise ValueError("Nonempty text and positive finite speed required")
-    if native_library is None and (cache_dir is not None or pipeline or accelerator is not None):
+    if native_library is None and (cache_dir is not None or pipeline or accelerator is not None or prepare_graphs is not None):
         raise ValueError("Native cache/pipeline/accelerator require --native-library")
     report=doctor(bundle,backend=backend,native_library=native_library)
     if not report["ok"]:
@@ -152,6 +152,14 @@ def benchmark(bundle, *, backend=None, native_library=None, threads=None, accele
         seed=seed,steps=steps,sampler=sampler,speed=speed,text_sha256=hashlib.sha256(text.encode()).hexdigest(),
         text_chars=len(text)), first_request=None,warmup_ms=None,warm_requests=[])
     try:
+        if prepare_graphs is not None:
+            names=prepare_graphs.split(",")
+            runtime.set_profiling(profile)
+            start=time.perf_counter()
+            runtime.prepare_graphs(names)
+            report["preparation"]={"components":names,"ms":(time.perf_counter()-start)*1000}
+            if profile:
+                report["preparation"]["graphs"]=runtime.profile_snapshot()["components"]
         def run():
             runtime.set_profiling(profile)
             result=measure(runtime,rows,options)
@@ -187,6 +195,7 @@ def add_arguments(sub):
             p.add_argument("--accelerator",choices=("cpu","gpu","auto","ane"))
             p.add_argument("--cache-dir",type=Path)
             p.add_argument("--pipeline",action="store_true")
+            p.add_argument("--prepare-graphs",help="comma-separated native graph names; separately measure preparation before first request")
             p.add_argument("--profile",action="store_true")
             p.add_argument("--repeats",type=int,default=3)
             p.add_argument("--warmup",action="store_true",help="extra warmup after first measured request")

@@ -235,6 +235,21 @@ class NativeScyllasBandRuntime:
         fn.argtypes, fn.restype = args, I
         return fn
 
+    def prepare_graphs(self, components):
+        """Synchronously open selected native CPU LiteRT graphs without inference."""
+        if isinstance(components, str):
+            raise ValueError("Pass a sequence of component names")
+        names = [_bytes(name) for name in components]
+        if not names or len(names)>len(self.manifest["components"]):
+            raise ValueError("Select existing graph component names")
+        array = (S*len(names))(*names)
+        stop = threading.Event()
+        with self._operation(stop) as handle:
+            fn = self._profile_function("prepare_graphs",[P,c.POINTER(S),U])
+            self._check(fn(handle,array,len(names)))
+            if stop.is_set():
+                raise NativeCancelled("Graph preparation cancelled")
+
     def set_profiling(self, enabled):
         with self._operation() as handle:
             fn = self._profile_function("set_profiling", [P,I])

@@ -330,6 +330,26 @@ ScyllasBandStatus scyllasband_runtime_profile_json(ScyllasBandRuntime* runtime, 
 
 const char* scyllasband_voices_json(ScyllasBandRuntime* runtime) { return runtime == nullptr ? "{}" : runtime->voices_json.c_str(); }
 
+ScyllasBandStatus scyllasband_runtime_prepare_graphs(
+    ScyllasBandRuntime* runtime, const char* const* components, uint32_t count) {
+    return guarded([&] {
+        require(runtime && components && count, "Select at least one graph");
+        const uint64_t generation = runtime->engine->cancel_generation();
+        std::lock_guard<std::mutex> lock(runtime->mutex);
+        require(std::string(runtime->engine->backend_name()) == "litert" &&
+                runtime->engine->accelerator() == "cpu", "Graph preparation requires CPU LiteRT");
+        require(count <= runtime->engine->manifest().get("components").size(), "Too many graph components");
+        std::vector<std::string> names;
+        names.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            require(components[i] && components[i][0], "Invalid component name");
+            names.emplace_back(components[i]);
+        }
+        runtime->engine->begin_request(generation);
+        runtime->engine->prepare_graphs(names);
+    });
+}
+
 ScyllasBandStatus scyllasband_warmup(ScyllasBandRuntime* runtime, const char* voice_id) {
     return guarded([&] {
         require(runtime != nullptr, "runtime is required");

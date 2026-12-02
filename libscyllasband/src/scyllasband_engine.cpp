@@ -334,6 +334,20 @@ GraphOutput Engine::run(const std::string& component, const std::vector<TensorVi
     return output;
 }
 
+void Engine::prepare_graphs(const std::vector<std::string>& components) {
+    if (components.empty()) throw std::invalid_argument("Select at least one graph");
+    std::set<std::string> unique;
+    for (const auto& name : components) {
+        if (!manifest_.get("components").has(name) || !unique.insert(name).second)
+            throw std::invalid_argument("Unknown or duplicate graph component: " + name);
+    }
+    for (const auto& name : components) {
+        check_cancelled();
+        (void)graph(name);
+        check_cancelled();
+    }
+}
+
 void Engine::set_profiling(bool enabled) {
     std::lock_guard<std::mutex> lock(profile_mutex_);
     profile_.clear();

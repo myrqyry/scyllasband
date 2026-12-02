@@ -149,6 +149,10 @@ endif()
 if(SCYLLASBAND_BUILD_TESTS)
     include(CTest)
     if(BUILD_TESTING)
+        add_executable(scyllasband_g2p_cache_test tests/g2p_cache_test.cpp)
+        target_include_directories(scyllasband_g2p_cache_test PRIVATE src)
+        target_compile_features(scyllasband_g2p_cache_test PRIVATE cxx_std_17)
+        add_test(NAME scyllasband_g2p_cache COMMAND scyllasband_g2p_cache_test)
         add_executable(scyllasband_unit_test tests/scyllasband_unit_test.cpp)
         target_link_libraries(scyllasband_unit_test PRIVATE scyllasband_core)
         set_target_properties(scyllasband_unit_test PROPERTIES BUILD_RPATH "${_scyllasband_sdk_library_dir}")
@@ -191,6 +195,11 @@ if(SCYLLASBAND_BUILD_TESTS)
             endif()
             if(SCYLLASBAND_BACKEND STREQUAL "litert" AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
                AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+                add_test(NAME scyllasband_prepare_graphs
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/prepare_graphs_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_prepare_graphs PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
                 add_test(NAME scyllasband_graph_profile
                          COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_harness.py"
                                  --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
