@@ -3,6 +3,9 @@
 #include "scyllasband.h"
 
 #include <cstdint>
+#include <limits>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -58,6 +61,7 @@ struct JavaStreamContext {
     jobject listener = nullptr;
     jmethodID chunk_started = nullptr;
     jmethodID audio_chunk = nullptr;
+    bool detailed = false;
 };
 
 // Returns nonzero to stop synthesis. A listener that returns false, or throws, stops it.
@@ -89,7 +93,7 @@ int32_t forward_event(const ScyllasBandEvent* event, void* user_data) {
     if (event->type != SCYLLASBAND_EVENT_AUDIO) {
         return 0;
     }
-    if (event->sample_count < 0 || (event->sample_count > 0 && event->samples == nullptr)) {
+    if (event->sample_count < 0 || event->sample_count > std::numeric_limits<jsize>::max() || (event->sample_count > 0 && event->samples == nullptr)) {
         return 1;
     }
     jfloatArray samples = environment->NewFloatArray(static_cast<jsize>(event->sample_count));
@@ -105,13 +109,18 @@ int32_t forward_event(const ScyllasBandEvent* event, void* user_data) {
         environment->DeleteLocalRef(samples);
         return 1;
     }
-    const jboolean keep_going = environment->CallBooleanMethod(
-        context->listener,
-        context->audio_chunk,
-        samples,
-        static_cast<jint>(event->chunk_index),
-        static_cast<jint>(event->chunk_count)
-    );
+    jboolean keep_going = JNI_FALSE;
+    if (context->detailed) {
+        jstring metadata = environment->NewStringUTF(event->metadata_json ? event->metadata_json : "{}");
+        if (metadata != nullptr) {
+            keep_going = environment->CallBooleanMethod(context->listener, context->audio_chunk, samples,
+                static_cast<jint>(event->chunk_index), static_cast<jint>(event->chunk_count), metadata);
+            environment->DeleteLocalRef(metadata);
+        }
+    } else {
+        keep_going = environment->CallBooleanMethod(context->listener, context->audio_chunk, samples,
+            static_cast<jint>(event->chunk_index), static_cast<jint>(event->chunk_count));
+    }
     environment->DeleteLocalRef(samples);
     return environment->ExceptionCheck() || keep_going != JNI_TRUE ? 1 : 0;
 }
@@ -326,6 +335,94 @@ Java_org_scyllasband_android_ScyllasBandNative_synthesizeStreaming(
     }
     if (status != SCYLLASBAND_ERROR_CANCELLED && !environment->ExceptionCheck()) {
         throw_java(environment, last_error_or("Scylla's Band streaming synthesis failed"));
+    }
+    return JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_scyllasband_android_ScyllasBandNative_synthesizeDetailed(
+    JNIEnv* env, jobject, jlong handle, jint mode, jstring text, jstring voice,
+    jstring language, jstring delivery, jobjectArray texts, jobjectArray voices,
+    jobjectArray languages, jobjectArray deliveries, jint steps, jint quality,
+    jlong seed, jboolean has_seed, jfloat speed, jboolean normalize, jdouble punctuation,
+    jdouble pause, jboolean alignment, jint profiles, jobject listener) {
+    try {
+        auto* runtime = runtime_from_handle(handle);
+        if (!runtime || !listener || mode < 0 || mode > 2 || steps < 0)
+            throw std::invalid_argument("Invalid detailed synthesis request");
+        UtfChars text_chars(env, text), voice_chars(env, voice), lang_chars(env, language), delivery_chars(env, delivery);
+        if (env->ExceptionCheck()) return JNI_FALSE;
+        jclass klass = env->GetObjectClass(listener);
+        if (!klass) return JNI_FALSE;
+        JavaStreamContext context{env, listener, nullptr, nullptr, true};
+        context.chunk_started = env->GetMethodID(klass, "onChunkStarted", "(IILjava/lang/String;)Z");
+        if (context.chunk_started)
+            context.audio_chunk = env->GetMethodID(klass, "onAudioChunk", "([FIILjava/lang/String;)Z");
+        env->DeleteLocalRef(klass);
+        if (!context.chunk_started || !context.audio_chunk || env->ExceptionCheck()) return JNI_FALSE;
+        ScyllasBandRequest request;
+        scyllasband_request_init(&request);
+        if (scyllasband_request_set_quality(&request, static_cast<ScyllasBandQuality>(quality)) != SCYLLASBAND_OK)
+            throw std::invalid_argument(last_error_or("Invalid quality"));
+        request.text = text_chars.get();
+        request.voice_id = voice_chars.get();
+        request.language = lang_chars.get();
+        request.delivery = delivery_chars.get();
+        request.speed = speed;
+        request.normalize_text = normalize == JNI_TRUE;
+        if (steps > 0) request.steps = steps;
+        request.seed = static_cast<uint64_t>(seed);
+        request.has_seed = has_seed == JNI_TRUE;
+        ScyllasBandTimingV3 timing;
+        scyllasband_timing_v3_init(&timing);
+        timing.base.base.punctuation_pause_ms = punctuation;
+        timing.base.alignment = alignment == JNI_TRUE;
+        timing.profiles = static_cast<uint32_t>(profiles);
+        ScyllasBandStatus status;
+        if (mode == 1) {
+            if (!texts || !voices || !languages || !deliveries)
+                throw std::invalid_argument("Record arrays required");
+            const jsize count = env->GetArrayLength(texts);
+            if (count <= 0 || env->GetArrayLength(voices) != count ||
+                env->GetArrayLength(languages) != count || env->GetArrayLength(deliveries) != count)
+                throw std::invalid_argument("Record array lengths differ");
+            struct Row { std::string text, voice, delivery; std::optional<std::string> language; };
+            std::vector<Row> owned;
+            owned.reserve(count);
+            auto read = [&](jobjectArray array, jsize index) -> std::optional<std::string> {
+                auto value = static_cast<jstring>(env->GetObjectArrayElement(array, index));
+                if (env->ExceptionCheck()) throw std::runtime_error("Unable to read record");
+                std::optional<std::string> result;
+                if (value) {
+                    { UtfChars chars(env, value);
+                      if (chars.get()) result = chars.get(); }
+                    env->DeleteLocalRef(value);
+                    if (!result) throw std::runtime_error("Unable to decode record");
+                }
+                return result;
+            };
+            for (jsize i = 0; i < count; ++i) {
+                auto t = read(texts,i), v = read(voices,i), l = read(languages,i), d = read(deliveries,i);
+                if (!t || !v || !d) throw std::invalid_argument("Missing record fields");
+                owned.push_back({std::move(*t),std::move(*v),std::move(*d),std::move(l)});
+            }
+            std::vector<ScyllasBandRecord> rows;
+            rows.reserve(count);
+            for (const auto& r : owned)
+                rows.push_back({r.text.c_str(),r.voice.c_str(),r.language ? r.language->c_str() : nullptr,r.delivery.c_str()});
+            status = scyllasband_synthesize_records_stream(runtime, rows.data(), static_cast<uint32_t>(rows.size()),
+                &request, &timing.base.base, pause, forward_event, &context);
+        } else if (mode == 2) {
+            status = scyllasband_synthesize_group_stream(runtime, &request, &timing.base.base, pause, forward_event, &context);
+        } else {
+            if (pause != 0) throw std::invalid_argument("Chain pause requires records or group mode");
+            status = scyllasband_synthesize_stream_with_timing(runtime, &request, &timing.base.base, forward_event, &context);
+        }
+        if (status == SCYLLASBAND_OK) return JNI_TRUE;
+        if (status != SCYLLASBAND_ERROR_CANCELLED && !env->ExceptionCheck())
+            throw_java(env, last_error_or("Detailed synthesis failed"));
+    } catch (const std::exception& e) {
+        if (!env->ExceptionCheck()) throw_java(env, e.what());
     }
     return JNI_FALSE;
 }

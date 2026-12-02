@@ -155,6 +155,72 @@ class ScyllasBand private constructor(
         )
     }
 
+    /** Opt-in timing and owned alignment metadata. Callbacks run on the calling thread.
+     * Do not invoke synthesis or close from callbacks; return false or call cancel instead. */
+    @Synchronized
+    fun synthesizeDetailedStreaming(
+        text: String, settings: ScyllasBandSegmentSettings,
+        options: ScyllasBandSpeechOptions = ScyllasBandSpeechOptions(),
+        seed: Long? = null, steps: Int = 0,
+        onChunkStarted: (Int, Int, String?) -> Boolean = { _, _, _ -> true },
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(text.isNotBlank() && options.interChainPauseMs == 0.0)
+        return detailed(0, text, settings.voiceId, settings.language, settings.delivery.spec(),
+            null, options, seed, steps, settings.quality, onChunkStarted, onAudioChunk)
+    }
+
+    @Synchronized
+    fun synthesizeRecordsStreaming(
+        records: List<ScyllasBandSpeechRecord>,
+        options: ScyllasBandSpeechOptions = ScyllasBandSpeechOptions(),
+        seed: Long? = null, steps: Int = 0, quality: ScyllasBandQuality = ScyllasBandQuality.STANDARD,
+        onChunkStarted: (Int, Int, String?) -> Boolean = { _, _, _ -> true },
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(records.isNotEmpty())
+        return detailed(1, null, null, null, null, records.toList(), options, seed, steps,
+            quality, onChunkStarted, onAudioChunk)
+    }
+
+    /** Tagged group text; defaults reset per line. Null defaults require explicit voice labels. */
+    @Synchronized
+    fun synthesizeGroupStreaming(
+        text: String,
+        options: ScyllasBandSpeechOptions = ScyllasBandSpeechOptions(),
+        seed: Long? = null, steps: Int = 0, quality: ScyllasBandQuality = ScyllasBandQuality.STANDARD,
+        defaults: ScyllasBandSegmentSettings? = null,
+        onChunkStarted: (Int, Int, String?) -> Boolean = { _, _, _ -> true },
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(text.isNotBlank())
+        return detailed(2, text, defaults?.voiceId, defaults?.language, defaults?.delivery?.spec(),
+            null, options, seed, steps, quality, onChunkStarted, onAudioChunk)
+    }
+
+    private fun detailed(
+        mode: Int, text: String?, voice: String?, language: String?, delivery: String?,
+        records: List<ScyllasBandSpeechRecord>?, options: ScyllasBandSpeechOptions,
+        seed: Long?, steps: Int, quality: ScyllasBandQuality,
+        onChunkStarted: (Int, Int, String?) -> Boolean,
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(steps >= 0)
+        val info = checkNotNull(bundleInfo) { "Call initialize() before synthesis" }
+        return ScyllasBandNative.synthesizeDetailed(nativeHandle, mode, text, voice, language, delivery,
+            records?.map { it.text }?.toTypedArray(), records?.map { it.voiceId }?.toTypedArray(),
+            records?.map { it.language }?.toTypedArray(), records?.map { it.delivery.spec() }?.toTypedArray(),
+            steps, quality.ordinal, seed ?: 0L, seed != null, options.speed, options.normalizeText,
+            options.punctuationPauseMs, options.interChainPauseMs, options.alignment,
+            options.visemeProfiles.fold(0) { mask, p -> mask or p.bit },
+            object : ScyllasBandDetailedListener {
+                override fun onChunkStarted(chunkIndex: Int, chunkCount: Int, metadataJson: String?) =
+                    onChunkStarted(chunkIndex, chunkCount, metadataJson?.let(::chunkTextFromMetadata))
+                override fun onAudioChunk(samples: FloatArray, chunkIndex: Int, chunkCount: Int, metadataJson: String) =
+                    onAudioChunk(ScyllasBandDetailedAudioChunk(samples, chunkIndex, chunkCount, info.sampleRate, JSONObject(metadataJson)))
+            })
+    }
+
     /** Stops issued requests at graph boundaries or during supported LiteRT CPU invocations. Safe from any thread. */
     fun cancel() {
         // Under handleLock so close() cannot destroy the runtime while this call is using it.

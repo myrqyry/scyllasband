@@ -129,3 +129,53 @@ path; compressed assets or non-LiteRT backends use the extracted installer.
 Existing extracted copies are not automatically deleted.
 
 See `qualification/README.md` for the isolated physical-device qualification.
+
+## Detailed streaming, dialogue and animation tracks
+
+The original `synthesizeStreaming` method stays available. For per-request
+timing and alignment, use the detailed API. It returns owned PCM and the
+native AUDIO-event JSON together (the sample rate comes from the bundle).
+No additional inference models or network calls are needed.
+
+```kotlin
+val options = ScyllasBandSpeechOptions(
+    punctuationPauseMs = 260.0,
+    interChainPauseMs = 100.1,
+    alignment = true,
+    visemeProfiles = setOf(ScyllasBandVisemeProfile.OVR,
+        ScyllasBandVisemeProfile.ARKIT, ScyllasBandVisemeProfile.LIVE2D),
+)
+scyllasband.synthesizeRecordsStreaming(
+    records = listOf(
+        ScyllasBandSpeechRecord("Hello world.", "scylla", "en_us"),
+        ScyllasBandSpeechRecord("Bonjour, merci.", "ink", "fr"),
+    ),
+    options = options,
+    seed = 5,
+    onAudioChunk = { chunk ->
+        // Schedule chunk.samples and consume chunk.metadata on the audio clock.
+        // sample_start/sample_end are absolute, not wall-clock timestamps.
+        true
+    },
+)
+```
+
+Use `synthesizeDetailedStreaming(text, settings, options, ...)` for
+ordinary text (interChainPauseMs must be zero) or
+`synthesizeGroupStreaming(text, options, ...)` for tagged dialogue.
+Group tags inherit the active language unless explicitly changed, and
+reset to the defaults each line. A structured record can omit its
+language to use the voice default. A common seed, quality preset and
+step count apply to the whole request. Speed/normalization and timing
+are opt-in through ScyllasBandSpeechOptions.
+
+The alignment and animation schema is documented in
+[the native README](../../libscyllasband/README.md). Profiles require
+alignment and are approximate mouth poses, not facial tracking.
+Callbacks run on the calling thread, off the main thread. Return false
+or call cancel to stop; do not recursively synthesize or close from a
+callback. The detailed API does not itself implement audio playback or
+animation scheduling. The existing studio UI continues to use its
+original synthesis path.
+
+See qualification/AlignedDialogueProbe.kt for the real Pixel test.
