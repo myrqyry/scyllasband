@@ -13,6 +13,8 @@ dependencies = ["numpy>=1.24", "ai-edge-litert>=2.2", "huggingface_hub>=0.23"]
 onnx = ["onnxruntime>=1.18"]
 coreml = ["coremltools>=8.3"]
 coreai = ["coreai-core>=1.0.0b3"]
+server = ["fastapi>=0.115", "pydantic>=2", "uvicorn>=0.34", "websockets>=13"]
+server-test = ["httpx>=0.27"]
 
 [project.scripts]
 scyllasband = "scyllasband.cli:main"

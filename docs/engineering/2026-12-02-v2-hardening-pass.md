@@ -103,9 +103,17 @@ records and tagged dialogue wrappers now expose timing and animation
 metadata, qualified on physical Pixel 10 Pro with exact PCM, profile
 endpoints and cancellation recovery. Apple wrapper source implements
 the same controls but requires Apple SDK/device qualification.
-See `2026-12-02-mobile-dialogue-alignment.md`. Next: address #43/44
-local API/streaming service and #99 safety, or qualify Apple and wire
-the new opt-in controls into downstream apps with separate approval.
+See `2026-12-02-mobile-dialogue-alignment.md`. #43/44 local
+OpenAI-style WAV/PCM HTTP subset, voice discovery and commit-buffered
+WebSocket PCM/VRM streaming are implemented and real-model TCP tested.
+#99 new API boundary has opt-in bearer auth, loopback restrictions,
+bounded input/admission/audio, serialized worker ownership and
+cancellation cleanup. API-only factory excludes legacy Lab/RVC routes.
+See `2026-12-02-local-speech-api.md`. Remaining: pre-commit token
+synthesis (not claimed), Python graph in-flight cancellation, native
+alignment/profiles in API, additional audio formats, full legacy Lab
+security audit and Apple qualification. Next: #15 native Python ABI
+backend to reuse native capabilities rather than duplicate them.
 Keep the existing live Aster/RikkaHub bundle and settings unchanged.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push

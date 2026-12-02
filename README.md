@@ -289,3 +289,82 @@ Scylla's Band builds on:
 - [Vocos](https://arxiv.org/abs/2306.00814) and `charactr/vocos-mel-24khz` for the 24 kHz decoder backbone.
 - [DeepPhonemizer](https://github.com/as-ideas/DeepPhonemizer) lineage for the Scylla's Band G2P training workflow.
 - [Montreal Forced Aligner](https://montreal-forced-aligner.readthedocs.io/) for alignment-derived duration supervision in the training pipeline.
+
+## Local speech API (optional)
+
+Use the existing local Python runtime through an OpenAI-style speech
+endpoint, voice discovery, and a local WebSocket streaming protocol.
+The API-only mode excludes the Lab UI and its legacy conversion routes.
+
+Install server dependencies in your chosen environment:
+
+```bash
+pip install '.[server]'
+```
+
+Set a dedicated random local bearer token (at least 32 ASCII
+non-whitespace characters), then run the API-only app. For example,
+generate it in your shell without printing it:
+
+```bash
+export SCYLLASBAND_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python -m uvicorn scyllasband.playground_server:create_api_app --factory \\
+  --host 127.0.0.1 --port 4340 --no-proxy-headers \\
+  --ws-max-size 8192 --ws-max-queue 4 --limit-concurrency 16
+```
+
+Use the same token in the calling client; it is not an OpenAI API key.
+The example port is an operator choice; use an available local port.
+No new model is downloaded by the service; it uses the existing
+`scyllasband/models/litert` bundle. Do not expose this server on the
+public internet, unrestricted LAN, or through an untrusted proxy.
+
+```bash
+curl --fail-with-body http://127.0.0.1:4340/v1/audio/voices \\
+  -H "Authorization: Bearer $SCYLLASBAND_API_TOKEN"
+
+curl --fail-with-body http://127.0.0.1:4340/v1/audio/speech \\
+  -H "Authorization: Bearer $SCYLLASBAND_API_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"scyllasband","voice":"scylla","input":"Hello world.","response_format":"wav","seed":5}' \\
+  --output speech.wav
+```
+
+Compatible subset: `model` = scyllasband, actual bundle `voice`,
+`input` up to 500 characters, `speed` 0.5–2, `response_format`
+wav (default) or pcm (24 kHz mono signed 16-bit little-endian).
+Optional local language, seed, punctuation_pause_ms. Unsupported options
+or cloud model IDs are rejected; HTTP results are buffered.
+GET /v1/models and GET /v1/audio/voices provide discovery.
+
+For WebSocket clients connect to
+`ws://127.0.0.1:4340/v1/audio/speech/stream` with the bearer header.
+Send JSON messages in this order:
+
+```json
+{"type":"start","model":"scyllasband","voice":"scylla","seed":5}
+{"type":"append","text":"Hello "}
+{"type":"append","text":"world."}
+{"type":"commit"}
+```
+
+Fragments are buffered until commit for contextual planning. Each
+`audio` JSON event specifies absolute sample_start/sample_end, rate,
+encoding and VRM vowel intervals (or null if unavailable), followed by
+one binary PCM16 frame; `done` reports sample_count. Send
+`{"type":"cancel"}` to stop before commit or between generated targets.
+Already-started audio can arrive before the cancellation acknowledgement.
+One request per socket. This is a local protocol, not OpenAI Realtime.
+The Python graph path cannot interrupt an in-flight model call.
+Native word alignment and extra OVR/ARKit/Live2D tracks are not yet
+exposed by this server.
+
+The API is disabled without a valid token and rejects browser-origin
+and non-loopback requests. Limits: 8 admitted requests, one active
+synthesis, 8 KiB request/frame, 45 seconds audio. Existing Scylla Lab
+routes retain their previous policy; use the API-only factory above
+when you want a strictly bearer-gated service. See
+[qualification and limitations](docs/engineering/2026-12-02-local-speech-api.md).
+To reproduce, install `.[server,server-test]` and run
+`python tests/qualify_speech_api.py` from the repository root with the
+package installed and model bundle present.

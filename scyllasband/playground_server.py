@@ -282,3 +282,16 @@ def convert(body: ConvertPayload):
             raise HTTPException(502, detail="Voxa could not convert this clip; the original is still available") from exc
     finally:
         CONVERT_LOCK.release()
+
+
+# Disabled unless the operator supplies a dedicated local bearer token.
+from .speech_api import install_speech_routes
+
+install_speech_routes(app, get_runtime, RUN_LOCK)
+
+
+def create_api_app() -> FastAPI:
+    """API-only deployment, without the Lab UI or unauthenticated legacy routes."""
+    service = FastAPI(title="Scylla Local Speech", docs_url=None, redoc_url=None, openapi_url=None)
+    install_speech_routes(service, get_runtime, RUN_LOCK)
+    return service
