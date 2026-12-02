@@ -191,6 +191,11 @@ if(SCYLLASBAND_BUILD_TESTS)
             endif()
             if(SCYLLASBAND_BACKEND STREQUAL "litert" AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
                AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+                add_test(NAME scyllasband_graph_profile
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_graph_profile PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
                 if(TARGET scyllasband_speak)
                     add_test(NAME scyllasband_python_native
                              COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python_native_harness.py"

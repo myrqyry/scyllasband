@@ -206,6 +206,14 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_set_pipeline(ScyllasBandRu
    Owned by the runtime. */
 SCYLLASBAND_API const char* scyllasband_voices_json(ScyllasBandRuntime* runtime);
 
+/* Optional graph timing, off by default. Setting enabled resets counters,
+   without unloading graphs. Snapshot counts successful opens/runs and
+   cumulative wall milliseconds inside backend open/run (includes copies).
+   Overlapping calls may sum to more than elapsed wall time. Only call
+   between requests, never from callbacks. Free JSON with string_free. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_set_profiling(ScyllasBandRuntime* runtime, int32_t enabled);
+SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_profile_json(ScyllasBandRuntime* runtime, char** out_json);
+
 /* Loads the graphs a short sentence needs so the first request starts quickly. voice_id may be NULL. */
 SCYLLASBAND_API ScyllasBandStatus scyllasband_warmup(ScyllasBandRuntime* runtime, const char* voice_id);
 

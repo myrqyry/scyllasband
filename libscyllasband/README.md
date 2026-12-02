@@ -595,3 +595,17 @@ the stream and use runtime.cancel(cancel_event=that_event) to target
 that particular operation. Do not close a busy runtime; close/cancel
 and finish the stream before releasing it. Only Linux x86-64 LiteRT CPU
 has been qualified through this facade so far.
+
+### Opt-in graph profiling
+
+Between requests, call `scyllasband_runtime_set_profiling(runtime, 1)`
+to enable and reset graph counters (without unloading graphs).
+`scyllasband_runtime_profile_json(runtime, &json)` returns a snapshot;
+release with `scyllasband_string_free`. Disable/reset with 0.
+Do not call inside callbacks. Each component reports successful
+`opens`, `runs`, cumulative `open_ms` and `run_ms`. The mode
+is off by default. Timing is wall time at the graph boundary,
+including backend copies and any lazy setup, not kernel time.
+Overlapping graph calls can sum to more than request wall time.
+The Python native facade exposes set_profiling and profile_snapshot;
+ordinary synthesis with older ABI-compatible libraries is unaffected.

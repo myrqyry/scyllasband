@@ -227,6 +227,30 @@ class NativeScyllasBandRuntime:
         with self._operation() as handle:
             self._check(self._lib.scyllasband_runtime_set_pipeline(handle,int(bool(enabled))))
 
+    def _profile_function(self, name, args):
+        try:
+            fn = getattr(self._lib, "scyllasband_runtime_"+name)
+        except AttributeError as exc:
+            raise RuntimeError("Native library does not export graph profiling; rebuild it") from exc
+        fn.argtypes, fn.restype = args, I
+        return fn
+
+    def set_profiling(self, enabled):
+        with self._operation() as handle:
+            fn = self._profile_function("set_profiling", [P,I])
+            self._check(fn(handle, int(bool(enabled))))
+
+    def profile_snapshot(self):
+        with self._operation() as handle:
+            fn = self._profile_function("profile_json", [P,c.POINTER(P)])
+            out=P()
+            try:
+                self._check(fn(handle,c.byref(out)))
+                return json.loads(c.string_at(out))
+            finally:
+                if out:
+                    self._lib.scyllasband_string_free(out)
+
     def runtime_status(self):
         return dict(implementation=self.implementation,backend=self.backend,accelerator=self.accelerator,
                     bundle_dir=str(self.bundle_dir),voices=self.available_voices())

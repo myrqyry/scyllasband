@@ -390,3 +390,34 @@ cancellation on supported graph backends. The earlier HTTP/disconnect,
 input-commit, format and playback-clock limitations still apply.
 Run the real TCP qualification with the same environment variable
 set to test the native service.
+
+### Local doctor and benchmark
+
+Use the interpreter that already has your dependencies installed.
+These commands do not bootstrap, install, or download packages/models.
+
+```bash
+python -m scyllasband doctor --bundle scyllasband/models/litert
+python -m scyllasband benchmark --bundle scyllasband/models/litert \\
+    --threads 2 --steps 4 --sampler heun --seed 5 --profile --repeats 5
+```
+
+Pass `--native-library /absolute/path/to/libscyllasband_native.so`
+to inspect or benchmark a trusted native build, optionally
+`--cache-dir /private/cache` and `--pipeline` for supported native
+backends. A current library with graph profiling exports is required
+for these diagnostic commands. A failed doctor exits 2 with JSON
+errors. Doctor checks the bundle layout and installed dependency/ABI
+metadata; benchmark actually runs inference.
+
+Benchmark reports runtime construction, plan and first-audio latency,
+first request separately from warm requests, real-time factor, audio
+sample counts, PCM hashes and optional graph timings. `--repeats`
+counts warm requests (1–30). `--warmup` inserts an extra short warmup
+after the first measured request. `--text` sets the passage. Redirect
+stdout to a JSON file to preserve a report. First request does not
+mean cold OS filesystem pages; native/Python RNGs differ, so compare
+PCM hashes within the same implementation. Graph call durations
+include backend handling and may overlap with native pipeline enabled.
+
+See [the measured baseline](docs/engineering/2026-12-02-benchmark-profiling.md).

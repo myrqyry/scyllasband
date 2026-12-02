@@ -217,6 +217,12 @@ class ScyllasBandRuntime:
         result = self.synthesize(SynthesisRequest(text="Hello.", voice_id=voice, steps=1, sampler="euler", seed=0))
         return dict(voice=voice, samples=int(result.audio.size))
 
+    def set_profiling(self, enabled: bool):
+        self.engine.set_profiling(enabled)
+
+    def profile_snapshot(self):
+        return self.engine.profile_snapshot()
+
     def runtime_status(self) -> dict[str, Any]:
         return dict(backend=self.backend, bundle_dir=str(self.bundle_dir), voices=self.available_voices(),
                     buckets=[b[0] for b in self.engine.buckets], sessions=sorted(self.engine._sessions))

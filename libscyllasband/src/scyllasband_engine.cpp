@@ -293,7 +293,17 @@ std::vector<int64_t> Engine::context_ids(const std::vector<std::string>& phones)
 Graph& Engine::graph(const std::string& component) {
     std::lock_guard<std::mutex> lock(graphs_mutex_);
     std::unique_ptr<Graph>& slot = graphs_[component];
-    if (!slot) slot = backend_->open(component, manifest_.get("components").get(component));
+    if (!slot) {
+        if (profiling_) {
+            const auto start = std::chrono::steady_clock::now();
+            slot = backend_->open(component, manifest_.get("components").get(component));
+            const double ms = elapsed_ms(start);
+            std::lock_guard<std::mutex> profile_lock(profile_mutex_);
+            auto& entry = profile_[component];
+            ++entry.opens;
+            entry.open_ms += ms;
+        } else slot = backend_->open(component, manifest_.get("components").get(component));
+    }
     return *slot;
 }
 
@@ -306,9 +316,45 @@ GraphOutput Engine::run(const std::string& component, const std::vector<TensorVi
     check_cancelled();
     Graph& session = graph(component);
     check_cancelled();  // graph creation may be expensive
+    if (!profiling_) {
+        auto output = scope ? session.run_scoped(inputs, scope) : session.run(inputs);
+        check_cancelled();
+        return output;
+    }
+    const auto start = std::chrono::steady_clock::now();
     auto output = scope ? session.run_scoped(inputs, scope) : session.run(inputs);
+    const double ms = elapsed_ms(start);
+    {
+        std::lock_guard<std::mutex> lock(profile_mutex_);
+        auto& entry = profile_[component];
+        ++entry.runs;
+        entry.run_ms += ms;
+    }
     check_cancelled();  // never emit cancelled output, even if the delegate cannot interrupt
     return output;
+}
+
+void Engine::set_profiling(bool enabled) {
+    std::lock_guard<std::mutex> lock(profile_mutex_);
+    profile_.clear();
+    profiling_ = enabled;
+}
+
+Json Engine::profile_snapshot() {
+    std::lock_guard<std::mutex> lock(profile_mutex_);
+    Json components{Json::Object{}};
+    for (const auto& [name, entry] : profile_) {
+        Json row{Json::Object{}};
+        row.set("opens", Json(entry.opens));
+        row.set("runs", Json(entry.runs));
+        row.set("open_ms", Json(entry.open_ms));
+        row.set("run_ms", Json(entry.run_ms));
+        components.set(name, std::move(row));
+    }
+    Json result{Json::Object{}};
+    result.set("enabled", Json(profiling_));
+    result.set("components", std::move(components));
+    return result;
 }
 
 const Engine::Bucket& Engine::bucket(int64_t frames) const {

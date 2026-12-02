@@ -56,6 +56,8 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         command = sub.add_parser(name, help=help_text, allow_abbrev=False)
         _add_synthesis_args(command, group=name == "group-speak")
         command.set_defaults(func=func)
+    from .diagnostics import add_arguments
+    add_arguments(sub)
     return parser
 
 

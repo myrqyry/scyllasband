@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import threading
+import time
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -127,6 +128,7 @@ class Engine:
         self.g2p_buckets = sorted((int(b["text_tokens"]), str(b["component"])) for b in controls.get("g2p_buckets") or [])
         self._session_factory = session_factory or self._onnx_session
         self._sessions: dict[str, Any] = {}
+        self._profile: dict[str, dict[str, Any]] | None = None
         self._lock = threading.RLock()
         self.g2p = G2PFrontend(self.bundle_dir, assets, controls, self.phone_to_id, infer=self._g2p)
 
@@ -137,11 +139,39 @@ class Engine:
     def session(self, name: str) -> Any:
         with self._lock:
             if name not in self._sessions:
-                self._sessions[name] = self._session_factory(name, self.manifest["components"][name])
+                if self._profile is None:
+                    self._sessions[name] = self._session_factory(name, self.manifest["components"][name])
+                else:
+                    start = time.perf_counter()
+                    self._sessions[name] = self._session_factory(name, self.manifest["components"][name])
+                    self._record_profile(name, "open", (time.perf_counter()-start)*1000)
             return self._sessions[name]
 
     def _run(self, name: str, **feeds: np.ndarray) -> np.ndarray:
-        return self.session(name).run(feeds)
+        session = self.session(name)
+        if self._profile is None:
+            return session.run(feeds)
+        start = time.perf_counter()
+        result = session.run(feeds)
+        self._record_profile(name, "run", (time.perf_counter()-start)*1000)
+        return result
+
+    def _record_profile(self, name, phase, ms):
+        with self._lock:
+            if self._profile is not None:
+                row = self._profile.setdefault(name, dict(opens=0,runs=0,open_ms=0.,run_ms=0.))
+                row[phase+"s"] += 1
+                row[phase+"_ms"] += ms
+
+    def set_profiling(self, enabled: bool):
+        """Reset counters, enable/disable between requests; retain sessions."""
+        with self._lock:
+            self._profile = {} if enabled else None
+
+    def profile_snapshot(self):
+        with self._lock:
+            return dict(enabled=self._profile is not None,
+                        components={k:dict(v) for k,v in (self._profile or {}).items()})
 
     def _g2p(self, text: np.ndarray) -> np.ndarray:
         """G2P logits for padded text ids [1, tokens]; padding is masked, so a narrower graph gives the same logits."""

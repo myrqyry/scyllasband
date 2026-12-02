@@ -311,6 +311,23 @@ ScyllasBandStatus scyllasband_runtime_set_pipeline(ScyllasBandRuntime* runtime, 
     });
 }
 
+ScyllasBandStatus scyllasband_runtime_set_profiling(ScyllasBandRuntime* runtime, int32_t enabled) {
+    return guarded([&] {
+        require(runtime != nullptr && (enabled == 0 || enabled == 1), "Invalid profiling request");
+        std::lock_guard<std::mutex> lock(runtime->mutex);
+        runtime->engine->set_profiling(enabled != 0);
+    });
+}
+
+ScyllasBandStatus scyllasband_runtime_profile_json(ScyllasBandRuntime* runtime, char** out_json) {
+    return guarded([&] {
+        require(runtime != nullptr && out_json != nullptr, "runtime and out_json are required");
+        *out_json = nullptr;
+        std::lock_guard<std::mutex> lock(runtime->mutex);
+        *out_json = copy_string(runtime->engine->profile_snapshot().dump());
+    });
+}
+
 const char* scyllasband_voices_json(ScyllasBandRuntime* runtime) { return runtime == nullptr ? "{}" : runtime->voices_json.c_str(); }
 
 ScyllasBandStatus scyllasband_warmup(ScyllasBandRuntime* runtime, const char* voice_id) {

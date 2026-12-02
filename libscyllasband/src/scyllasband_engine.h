@@ -116,6 +116,9 @@ public:
     void begin_request(uint64_t generation) { cancellation_->active.store(generation); }
     void request_cancel() { cancellation_->generation.fetch_add(1); }
     void check_cancelled() const;
+    // Only change/read profiling between requests, after lookahead joins.
+    void set_profiling(bool enabled);
+    Json profile_snapshot();
     // Only the owner of a bounded speculative task may set/reset this; join before resetting.
     void stop_lookahead() { cancellation_->stop_lookahead.store(true); }
     void reset_lookahead_stop() { cancellation_->stop_lookahead.store(false); }
@@ -151,6 +154,13 @@ private:
     std::unique_ptr<G2P> g2p_;
     std::mutex graphs_mutex_;
     std::map<std::string, std::unique_ptr<Graph>> graphs_;
+    struct GraphProfile {
+        std::size_t opens = 0, runs = 0;
+        double open_ms = 0, run_ms = 0;
+    };
+    bool profiling_ = false;
+    std::mutex profile_mutex_;
+    std::map<std::string, GraphProfile> profile_;
     struct CancellationState {
         std::atomic<uint64_t> generation{0}, active{0};
         std::atomic<bool> stop_lookahead{false};

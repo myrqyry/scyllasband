@@ -117,10 +117,14 @@ request-specific cooperative cancellation; verified over real TCP.
 See `2026-12-02-python-native-backend.md`. Remaining: pre-commit token
 synthesis, Python graph in-flight cancellation on the old backend,
 additional audio formats, HTTP disconnect cancellation, full legacy
-Lab security audit and Apple qualification. Next: #48/51 reproducible
-benchmark/doctor and profiling, then #5/6/8/9 cache/prefetch/warmup
-policies based on measured bottlenecks. Keep the existing live
-Aster/RikkaHub bundle and settings unchanged.
+Lab security audit and Apple qualification. #48/51 local doctor,
+streaming benchmark and opt-in per-component graph profiles implemented
+for Python and native. Actual CPU LiteRT baseline shows warm flow
+estimation dominates; persistent cache helps first request, not warm
+throughput. See `2026-12-02-benchmark-profiling.md`. Next: measure
+varied text and bounded G2P/cache/prefetch/warmup policies (#5/6/8/9),
+prioritizing flow compute and initialization when evidence supports it.
+Keep the existing live Aster/RikkaHub bundle and settings unchanged.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.
