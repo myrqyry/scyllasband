@@ -82,8 +82,12 @@ backends are not qualified; default execution is sequential.
 regions and opt-in Android APK loading are implemented and physically qualified.
 See the follow-up below and `2026-12-02-native-model-regions.md`.
 #12 cache persistence is blocked by missing exported SDK configuration
-symbols. Next actionable item: #19 native pause floor, with an additive
-ABI and actual Python/native timing parity. Revisit #12 once a supported
+symbols. #19 punctuation-duration floor now has a size-tagged per-request
+C ABI and CLI option, with real CPU LiteRT Python/native PCM parity.
+See `2026-12-02-native-punctuation-timing.md`. Inter-chain pauses remain
+dependent on #18 public multi-record planning. Next: #18 shared
+multi-record planning and inter-chain pause semantics; keep existing
+text entry points and ABI layouts intact. Revisit #12 once a supported
 cache configuration path is available.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push

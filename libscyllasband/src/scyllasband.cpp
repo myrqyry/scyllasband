@@ -6,6 +6,8 @@
 #include "scyllasband_text.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -90,6 +92,17 @@ SynthesisOptions options_from(const ScyllasBandRequest* request) {
     return options;
 }
 
+void apply_timing(SynthesisOptions& options, const ScyllasBandTiming* timing) {
+    if (!timing) return;
+    // Only read the size tag until the known prefix has been validated.
+    require(timing->struct_size >= offsetof(ScyllasBandTiming, punctuation_pause_ms) + sizeof(double),
+            "ScyllasBandTiming is too small");
+    require(timing->reserved == 0, "ScyllasBandTiming reserved must be zero");
+    require(std::isfinite(timing->punctuation_pause_ms) && timing->punctuation_pause_ms >= 0 &&
+            timing->punctuation_pause_ms <= 500, "punctuation_pause_ms must be finite and within 0–500");
+    options.punctuation_pause_ms = timing->punctuation_pause_ms;
+}
+
 ChunkNoiseFn test_noise(ScyllasBandRuntime* runtime) {
     if (runtime->test_noise == nullptr) return nullptr;
     const int dim = runtime->engine->latent_dim();
@@ -109,6 +122,7 @@ Json annotate(Engine& engine, Json metadata, const SynthesisOptions& options, co
     metadata.set("steps", Json(steps));
     metadata.set("sampler", Json(sampler));
     metadata.set("speed", Json(options.speed));
+    if (options.punctuation_pause_ms > 0) metadata.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
     metadata.set("seed", options.seed ? Json(static_cast<int64_t>(*options.seed)) : Json());
     return metadata;
 }
@@ -260,11 +274,21 @@ ScyllasBandStatus scyllasband_plan_json(ScyllasBandRuntime* runtime, const Scyll
     });
 }
 
+void scyllasband_timing_init(ScyllasBandTiming* timing) {
+    if (timing) *timing = ScyllasBandTiming{sizeof(ScyllasBandTiming), 0, 0.0};
+}
+
 ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request, ScyllasBandAudio* out_audio) {
+    return scyllasband_synthesize_with_timing(runtime, request, nullptr, out_audio);
+}
+
+ScyllasBandStatus scyllasband_synthesize_with_timing(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
+                                                    const ScyllasBandTiming* timing, ScyllasBandAudio* out_audio) {
     return guarded([&] {
         require(runtime != nullptr && out_audio != nullptr, "runtime and out_audio are required");
         *out_audio = ScyllasBandAudio{};
         SynthesisOptions options = options_from(request);
+        apply_timing(options, timing);
         const uint64_t generation = runtime->engine->cancel_generation();
         std::lock_guard<std::mutex> lock(runtime->mutex);
         Engine& engine = *runtime->engine;
@@ -294,9 +318,15 @@ ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* runtime, const Scyl
 
 ScyllasBandStatus scyllasband_synthesize_stream(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request, ScyllasBandEventCallback callback,
                                                 void* user_data) {
+    return scyllasband_synthesize_stream_with_timing(runtime, request, nullptr, callback, user_data);
+}
+
+ScyllasBandStatus scyllasband_synthesize_stream_with_timing(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
+                                                            const ScyllasBandTiming* timing, ScyllasBandEventCallback callback, void* user_data) {
     return guarded([&] {
         require(runtime != nullptr && callback != nullptr, "runtime and callback are required");
         SynthesisOptions options = options_from(request);
+        apply_timing(options, timing);
         const uint64_t generation = runtime->engine->cancel_generation();
         std::lock_guard<std::mutex> lock(runtime->mutex);
         Engine& engine = *runtime->engine;

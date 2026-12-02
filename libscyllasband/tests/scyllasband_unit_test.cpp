@@ -14,6 +14,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -79,6 +80,37 @@ void events_suite(const Json& fixture) {
 }
 
 void durations_suite(const Json& fixture) {
+    // Explicit punctuation cases from the reference's nominal 260ms table.
+    const std::vector<std::string> marks = {"<pause_comma>", "<pause_semicolon>", "<pause_colon>",
+        "<pause_dash>", "<end_stmt>", "<end_question>", "<end_exclaim>", "<ellipsis>"};
+    const std::vector<int> floors = {5, 7, 7, 6, 12, 14, 13, 18};
+    for (std::size_t i = 0; i < marks.size(); ++i) {
+        const std::vector<std::string> phones = {"<sil>", "a", marks[i], "<sil>", "b", "<sil>"};
+        const std::vector<int> predicted = {2, 3, 0, 1, 4, 2};
+        auto expected = predicted;
+        expected[3] = floors[i];
+        expect(enforce_punctuation_pause_floor(phones, predicted, 260, 1, 24000, 512) == expected,
+               "punctuation floor " + marks[i]);
+        expect(enforce_punctuation_pause_floor(phones, predicted, 0, 1, 24000, 512) == predicted,
+               "zero floor preserves " + marks[i]);
+        expected[3] = 100;
+        expect(enforce_punctuation_pause_floor(phones, expected, 500, 1, 24000, 512) == expected,
+               "floor never shortens " + marks[i]);
+    }
+    const std::vector<std::string> phones = {"<sil>", "a", "<end_question>", "<end_exclaim>", "<sil>",
+                                             "b", "<pause_comma>", "ˈ", "<sil>"};
+    const std::vector<int> predicted = {1, 3, 0, 0, 1, 4, 0, 0, 2};
+    expect(enforce_punctuation_pause_floor(phones, predicted, 260, 1.5, 24000, 512) ==
+           std::vector<int>({1, 3, 0, 0, 9, 4, 0, 0, 2}), "adjacent marks use maximum, modifier stops scan");
+    // 2.5 and 3.5 frames round to the nearest even integer.
+    expect(enforce_punctuation_pause_floor({"<end_stmt>", "<sil>"}, {0, 0}, 250, 1, 1000, 100) ==
+           std::vector<int>({0, 2}), "half-even lower tie");
+    expect(enforce_punctuation_pause_floor({"<end_stmt>", "<sil>"}, {0, 0}, 350, 1, 1000, 100) ==
+           std::vector<int>({0, 4}), "half-even upper tie");
+    bool rejected = false;
+    try { enforce_punctuation_pause_floor({"<end_stmt>", "<sil>"}, {0, 0}, 500, 1e-30, 24000, 512); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    expect(rejected, "pause frame overflow rejected");
     for (const Json& c : fixture.get("cases").elements()) {
         std::vector<float> values;
         for (const Json& v : c.get("values").elements()) values.push_back(static_cast<float>(v.num()));

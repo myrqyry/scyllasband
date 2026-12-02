@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <set>
+#include <limits>
 #include <stdexcept>
 
 namespace scyllasband {
@@ -110,6 +111,36 @@ std::vector<int> frames_to_durations(const std::vector<float>& values, const std
             frames = std::max(1, frames);
         }
         durations.push_back(frames);
+    }
+    return durations;
+}
+
+std::vector<int> enforce_punctuation_pause_floor(const std::vector<std::string>& phones, std::vector<int> durations,
+                                                 double pause_ms, double speed, int sample_rate, int samples_per_frame) {
+    if (phones.size() != durations.size()) throw std::invalid_argument("Phone/duration mismatch");
+    if (!std::isfinite(pause_ms) || pause_ms < 0 || pause_ms > 500 || !std::isfinite(speed) ||
+        speed <= 0 || sample_rate <= 0 || samples_per_frame <= 0)
+        throw std::invalid_argument("Invalid punctuation pause settings");
+    if (pause_ms == 0) return durations;
+    static const std::map<std::string, int> nominal_ms = {
+        {"<pause_comma>",110}, {"<pause_semicolon>",150}, {"<pause_colon>",150}, {"<pause_dash>",130},
+        {"<end_stmt>",260}, {"<end_question>",300}, {"<end_exclaim>",280}, {"<ellipsis>",380}
+    };
+    for (std::size_t i = 0; i < phones.size(); ++i) {
+        if (phones[i] != kSilencePhone) continue;
+        int requested = 0;
+        for (std::size_t j = i; j > 0; --j) {
+            const auto mark = nominal_ms.find(phones[j - 1]);
+            if (mark == nominal_ms.end()) break;
+            requested = std::max(requested, mark->second);
+        }
+        if (requested) {
+            const double frames = std::nearbyint((requested * pause_ms / 260.0) * sample_rate /
+                                                 (1000.0 * samples_per_frame * speed));
+            if (!std::isfinite(frames) || frames > std::numeric_limits<int>::max())
+                throw std::invalid_argument("Punctuation pause exceeds supported frame count");
+            durations[i] = std::max(durations[i], static_cast<int>(frames));
+        }
     }
     return durations;
 }

@@ -189,6 +189,13 @@ if(SCYLLASBAND_BUILD_TESTS)
                                  --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
                 set_tests_properties(scyllasband_litert_model_regions PROPERTIES TIMEOUT 180)
             endif()
+            if(SCYLLASBAND_BACKEND STREQUAL "litert")
+                add_test(NAME scyllasband_pause_parity
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/pause_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_pause_parity PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 3600)
+            endif()
             add_test(NAME scyllasband_parity
                      COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_harness.py"
                              --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")

@@ -96,6 +96,17 @@ typedef struct {
     int32_t normalize_text;   /* nonzero: expand numbers, dates, symbols and abbreviations before G2P */
 } ScyllasBandRequest;
 
+/* Optional per-request extension. Initialize with scyllasband_timing_init.
+   Zero preserves training-calibrated timing; reserved must be zero.
+   The size tag allows append-only extension without altering ScyllasBandRequest. */
+typedef struct {
+    uint32_t struct_size;
+    uint32_t reserved;
+    double punctuation_pause_ms;  /* finite 0..500, relative to a 260 ms statement floor at speed 1 */
+} ScyllasBandTiming;
+
+SCYLLASBAND_API void scyllasband_timing_init(ScyllasBandTiming* timing);
+
 typedef struct {
     float* samples;
     int64_t sample_count;
@@ -165,6 +176,12 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* run
 /* Speaks the request target by target, calling `callback` from the calling thread as audio is ready. */
 SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_stream(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
                                                                 ScyllasBandEventCallback callback, void* user_data);
+
+/* Same synthesis contracts, with optional per-request timing. NULL selects legacy defaults. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_with_timing(ScyllasBandRuntime* runtime,
+    const ScyllasBandRequest* request, const ScyllasBandTiming* timing, ScyllasBandAudio* out_audio);
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_stream_with_timing(ScyllasBandRuntime* runtime,
+    const ScyllasBandRequest* request, const ScyllasBandTiming* timing, ScyllasBandEventCallback callback, void* user_data);
 
 /* Stops requests already issued on `runtime` (running or waiting for it); later requests are unaffected.
    LiteRT CPU can poll during a compiled invocation; other backends/delegated kernels may stop only

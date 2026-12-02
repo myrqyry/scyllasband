@@ -18,7 +18,7 @@ const char* kUsage =
     "usage: scyllasband_speak --bundle DIR --voice ID (--text TEXT | --file PATH) [--output OUT.wav]\n"
     "  [--language CODE] [--delivery SPEC] [--speed 1.0] [--steps N] [--sampler heun|euler] [--seed N]\n"
     "  [--temperature 1.0] [--threads N] [--accelerator cpu|gpu|auto|ane] [--no-normalize] [--metadata OUT.json]\n"
-    "  [--plan-only] [--stream] [--warmup] [--pipeline] [--timings N]\n"
+    "  [--punctuation-pause-ms 0..500] [--plan-only] [--stream] [--warmup] [--pipeline] [--timings N]\n"
     "  --timings N: speak the text N times in this process and print load, warm-up and per-request first-audio and total\n"
     "  times as JSON (the first request includes opening its graphs; later ones show a warm runtime)\n";
 
@@ -60,6 +60,8 @@ int main(int argc, char** argv) {
     std::string bundle, text, output, metadata_path, sampler, accelerator = "cpu";
     ScyllasBandRequest request;
     scyllasband_request_init(&request);
+    ScyllasBandTiming speech_timing;
+    scyllasband_timing_init(&speech_timing);
     std::string voice, language, delivery;
     bool plan_only = false, stream = false, warm = false, pipeline = false;
     int threads = 0, timings = 0;
@@ -87,6 +89,7 @@ int main(int argc, char** argv) {
         else if (arg == "--sampler") sampler = value();
         else if (arg == "--seed") request.seed = std::stoull(value()), request.has_seed = 1;
         else if (arg == "--temperature") request.temperature = std::stof(value());
+        else if (arg == "--punctuation-pause-ms") speech_timing.punctuation_pause_ms = std::stod(value());
         else if (arg == "--threads") threads = std::stoi(value());
         else if (arg == "--accelerator") accelerator = value();
         else if (arg == "--no-normalize") request.normalize_text = 0;
@@ -155,7 +158,7 @@ int main(int argc, char** argv) {
                 }
                 return 0;
             };
-            if (scyllasband_synthesize_stream(runtime, &request, callback, &timing) != SCYLLASBAND_OK) {
+            if (scyllasband_synthesize_stream_with_timing(runtime, &request, &speech_timing, callback, &timing) != SCYLLASBAND_OK) {
                 status = fail("synthesis failed");
                 break;
             }
@@ -183,11 +186,11 @@ int main(int argc, char** argv) {
             }
             return 0;
         };
-        if (scyllasband_synthesize_stream(runtime, &request, callback, &state) != SCYLLASBAND_OK) status = fail("synthesis failed");
+        if (scyllasband_synthesize_stream_with_timing(runtime, &request, &speech_timing, callback, &state) != SCYLLASBAND_OK) status = fail("synthesis failed");
         else if (!output.empty()) write_wav(output, state.samples.data(), static_cast<int64_t>(state.samples.size()), state.rate);
     } else {
         ScyllasBandAudio audio{};
-        if (scyllasband_synthesize(runtime, &request, &audio) != SCYLLASBAND_OK) {
+        if (scyllasband_synthesize_with_timing(runtime, &request, &speech_timing, &audio) != SCYLLASBAND_OK) {
             status = fail("synthesis failed");
         } else {
             if (!output.empty()) write_wav(output, audio.samples, audio.sample_count, audio.sample_rate);

@@ -130,6 +130,45 @@ backend select the extracted installer; the original initialize method and
 existing extracted bundle are unchanged. Check `usesApkModelRegions` to know
 which path was selected.
 
+### Optional phoneme-timed punctuation pauses
+
+The existing request layout and synthesis functions retain their original
+timing. To opt in per request:
+
+```c
+ScyllasBandTiming timing;
+scyllasband_timing_init(&timing);
+timing.punctuation_pause_ms = 260;
+ScyllasBandAudio audio = {0};
+ScyllasBandStatus status = scyllasband_synthesize_with_timing(runtime, &request, &timing, &audio);
+/* Inspect status and consume audio before releasing it. */
+scyllasband_audio_free(&audio);
+```
+
+For streaming, use `scyllasband_synthesize_stream_with_timing` with the same
+extension. NULL selects the legacy behavior. The timing struct has a size
+tag and zero reserved field; the current initializer initializes the v1
+prefix only. The CLI accepts `--punctuation-pause-ms 260` for ordinary,
+streaming and timed synthesis.
+
+The finite 0–500 ms control matches Python's punctuation duration floor.
+At 260 and speed 1, nominal statement/question/exclamation/ellipsis
+floors are 260/300/280/380 ms, and clause pauses range from 110 to 150 ms.
+These values are scaled by the requested setting and inverse speed,
+then rounded to latent frames. Only silence phones immediately following
+punctuation are lengthened, never shortened. Duration prediction,
+target selection, flow conditioning, vocoding, and phone-duration
+metadata all use the resulting durations. This is model-generated audio,
+not inserted zeros, and the control does not promise measured acoustic
+silence of exactly the nominal length.
+
+Positive values are included in synthesis and audio-event metadata.
+The default zero leaves existing metadata and audio unchanged. The
+real-model CPU LiteRT CTest `scyllasband_pause_parity` compares exact
+durations, target boundaries and PCM against the Python runtime with
+shared noise. Inter-chain silence is separate and not part of this API:
+the public native text planner currently creates only one chain.
+
 ### Optional streaming pipeline
 
 On Linux x86-64 with the LiteRT CPU backend, call

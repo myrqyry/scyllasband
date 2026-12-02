@@ -100,7 +100,7 @@ public:
     Phonemized phonemize(const std::string& text, const std::string& language);
     std::vector<int64_t> context_ids(const std::vector<std::string>& phones) const;
 
-    std::vector<int> durations(const Sentence& sentence, int64_t voice, int64_t language, const DeliveryTensors& delivery, double speed);
+    std::vector<int> durations(const Sentence& sentence, int64_t voice, int64_t language, const DeliveryTensors& delivery, double speed, double punctuation_pause_ms = 0.0);
     SentenceResult synthesize_sentence(const Sentence& sentence, const std::string& voice, const std::string& language,
                                        const DeliveryTensors& delivery, const std::vector<float>& prefix, int64_t prefix_frames, int steps,
                                        const std::string& sampler, double speed, const NoiseFn& noise,
@@ -189,6 +189,7 @@ struct SynthesisOptions {
     double temperature = 1.0;
     bool normalize = true;
     bool pipeline = false;  // bounded flow lookahead, opt-in
+    double punctuation_pause_ms = 0.0;
 };
 
 Plan plan_text(Engine& engine, const SynthesisOptions& options);

@@ -317,7 +317,7 @@ const Engine::Bucket& Engine::bucket(int64_t frames) const {
                         std::to_string(buckets_.back().frames) + ". Split the text into shorter sentences.");
 }
 
-std::vector<int> Engine::durations(const Sentence& sentence, int64_t voice, int64_t language, const DeliveryTensors& delivery, double speed) {
+std::vector<int> Engine::durations(const Sentence& sentence, int64_t voice, int64_t language, const DeliveryTensors& delivery, double speed, double punctuation_pause_ms) {
     std::vector<int64_t> target;
     for (const std::string& phone : sentence.phones) target.push_back(phone_to_id_.at(phone));
     if (target.size() > span_width_) {
@@ -339,7 +339,8 @@ std::vector<int> Engine::durations(const Sentence& sentence, int64_t voice, int6
     std::size_t offset = static_cast<std::size_t>(std::count(segments.begin(), segments.end(), int64_t{0}));
     std::vector<float> values(frames.values.begin() + static_cast<std::ptrdiff_t>(offset),
                               frames.values.begin() + static_cast<std::ptrdiff_t>(offset + target.size()));
-    return frames_to_durations(values, sentence.phones, 1.0 / speed);
+    return enforce_punctuation_pause_floor(sentence.phones, frames_to_durations(values, sentence.phones, 1.0 / speed),
+                                          punctuation_pause_ms, speed, sample_rate_, latent_hop_);
 }
 
 SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const std::string& voice, const std::string& language,
@@ -736,12 +737,12 @@ struct Target {
 // A sentence end, a paragraph or record end, or the end of the chain: where the first target prefers to stop.
 bool ends_sentence(TargetCut kind) { return kind == TargetCut::kSentence || kind == TargetCut::kParagraph || kind == TargetCut::kEnd; }
 
-Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool first, const DeliveryTensors& delivery, double speed) {
+Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool first, const DeliveryTensors& delivery, double speed, double punctuation_pause_ms) {
     const int64_t shortest = engine.min_target_frames(), longest = engine.max_target_frames();
     const int64_t voice = engine.voice_index(stream.front().voice), language = engine.language_index(stream.front().language);
     auto measure = [&](std::size_t end) {
         Target target{end, stream.sentence(start, end), {}};
-        target.durations = engine.durations(target.sentence, voice, language, delivery, speed);
+        target.durations = engine.durations(target.sentence, voice, language, delivery, speed, punctuation_pause_ms);
         return target;
     };
     std::size_t window = first ? kFirstWindowPhones : kWindowPhones;
@@ -803,6 +804,8 @@ StreamSettings stream_settings(const Engine& engine, const SynthesisOptions& opt
     if (sampler != "heun" && sampler != "euler" && sampler != "midpoint" && sampler != "rk4")
         throw std::invalid_argument("Unsupported sampler '" + sampler + "'; choose one of heun, euler, midpoint, rk4");
     if (!(options.speed > 0.0) || !std::isfinite(options.speed)) throw std::invalid_argument("speed must be positive");
+    if (!std::isfinite(options.punctuation_pause_ms) || options.punctuation_pause_ms < 0 || options.punctuation_pause_ms > 500)
+        throw std::invalid_argument("punctuation_pause_ms must be finite and within 0–500");
     if (options.steps < 0) throw std::invalid_argument("steps must be positive");
     if (!std::isfinite(options.temperature)) throw std::invalid_argument("temperature must be finite");
     return StreamSettings{sampler, options.steps > 0 ? options.steps : engine.default_steps()};
@@ -916,7 +919,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
         };
         auto prepare = [&](bool first, bool notify) -> Prepared {
             if (pipeline) engine.check_cancelled();
-            Target target = next_target(engine, stream, start, first, delivery, options.speed);
+            Target target = next_target(engine, stream, start, first, delivery, options.speed, options.punctuation_pause_ms);
             const PlanChunk chunk = stream.target_chunk(start, target.end);
             const std::optional<uint64_t> seed = options.seed ? std::optional<uint64_t>(*options.seed + static_cast<uint64_t>(chunk.index)) : std::nullopt;
             if (notify) send(StreamEvent{StreamEvent::kChunkStarted, &chunk, 0, nullptr, chunk.to_json()});
@@ -966,6 +969,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             for (const auto& [key, value] : result.metadata.items()) metadata.set(key, value);
             metadata.set("seed", seed ? Json(static_cast<int64_t>(*seed)) : Json());
             metadata.set("first_audio_ms", Json(round1(*first_audio_ms)));
+            if (options.punctuation_pause_ms > 0) metadata.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
             chunk_metadata.push(metadata);
             send(StreamEvent{StreamEvent::kAudio, &chunk, 0, &audio, metadata});
             if (pipeline) {
