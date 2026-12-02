@@ -98,9 +98,15 @@ See `2026-12-02-native-alignment.md`. #34 additional OVR/ARKit/Live2D
 profiles are implemented as opt-in sample-indexed heuristic pose
 tracks with documented channel names/ranges; see
 `2026-12-02-native-viseme-profiles.md`. No claim of anatomically exact
-articulation or actual SDK facial tracking. Next: expose these verified
-native controls and audio-event metadata through Android and Apple
-wrappers, with real isolated device qualification where possible.
+articulation or actual SDK facial tracking. Android detailed text,
+records and tagged dialogue wrappers now expose timing and animation
+metadata, qualified on physical Pixel 10 Pro with exact PCM, profile
+endpoints and cancellation recovery. Apple wrapper source implements
+the same controls but requires Apple SDK/device qualification.
+See `2026-12-02-mobile-dialogue-alignment.md`. Next: address #43/44
+local API/streaming service and #99 safety, or qualify Apple and wire
+the new opt-in controls into downstream apps with separate approval.
+Keep the existing live Aster/RikkaHub bundle and settings unchanged.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.
