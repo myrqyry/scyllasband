@@ -1,0 +1,59 @@
+# v2 hardening pass — 2026-12-02
+
+Scope: first measured slice of the 100-item external architectural assessment.
+Keep the measured-delivery v2 model contract, frozen C ABI, current bundles,
+default voice/delivery/pacing and RNG behavior intact. Do not change the live
+Aster service configuration or automatically substitute a backend.
+
+## Verified changes
+
+- 70399a8: #3 reuse measured durations only at the exact same boundary;
+  #4 reuse a single-word prediction when graph input and override matching
+  are equivalent, retaining the reference cache; #21 strip decorative stars
+  before dash normalization in native code. Added graph invocation regressions
+  and 21 multilingual normalizer fixtures.
+- cd38f81: #17 validate declared optional G2P and fused-flow components
+  (missing component, wrong inputs, missing artifact) in the native loader.
+- c5f8506: expose actual expanded-range flag in native plan JSON, matching
+  Python; no control or acoustic behavior changed.
+
+## Verification
+
+Linux Mint, Python 3.12, local LiteRT CPU bundle (existing Oct 12 assets).
+Python unittest discovery: 79 tests run, 1 skipped, 78 passed.
+Native Release build and CTest: 9/9 suites passed. New focused regressions
+were observed failing before implementation. No model files changed.
+
+A pre/post fixed-seed Python synthesis comparison (voice scylla, seed 5,
+260 ms punctuation floor, 4 scripts x Standard/High) matched SHA-256 of all
+8 raw float PCM buffers and all durations exactly. Timing samples were not
+a controlled latency benchmark.
+
+Real native/Python parity harness, voice scylla, existing bundle: 8 sentence
+targets and 13 long-form targets had identical durations, injected-noise
+latents and waveform (zero relative latent error, infinite audio SNR).
+Long-form had 1,912,832 samples, identical target metadata and reproducible
+native synthesis. 180 frontend cases had zero normalizer/segment mismatches.
+
+The full harness initially exited nonzero: 5 plan JSON discrepancies and
+one Unicode NFC discrepancy. An isolated build of 717aedd reproduced both.
+The plan discrepancy was the missing expand_delivery_range field; after
+c5f8506 all five real plan comparisons pass. The full acoustic harness was
+not rerun after the metadata-only commit. Remaining NFC divergence comes
+from native generated Unicode 14.0.0 tables versus Python 3.12 Unicode
+15.0.0, reproducible with Nag Mundari combining marks U+1E4EC..U+1E4EF.
+Do not silently change the comparator or Unicode baseline without deciding
+supported Python/Unicode compatibility and qualifying multilingual behavior.
+
+## Continuation
+
+Next: #1 scoped invariant input binding in native LiteRT, ensuring model
+signature ownership, request boundaries, cancellation and stale-buffer
+invalidation; count actual buffer writes and compare real PCM for successive
+targets/voices/deliveries and all solver types. Python LiteRT uses the public
+signature runner; inspect supported APIs before claiming persistent binding.
+Then #2 bounded vocoder overlap, #11–13 FD/cache/cancel and #19 native pause
+floor. Use backend-specific tests and controlled latency measurements.
+The remaining audit proposals are candidates, not implemented requirements.
+No downstream app reinstall, service restart, model replacement or push
+was performed in this pass.
