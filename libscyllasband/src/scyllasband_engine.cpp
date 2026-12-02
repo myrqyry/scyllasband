@@ -494,6 +494,7 @@ Json PlanChunk::to_json() const {
     out.set("text", Json(text));
     out.set("source_text", Json(source_text));
     out.set("paragraph_end", Json(paragraph_end));
+    out.set("expand_delivery_range", Json(delivery.expanded_range));
     return out;
 }
 

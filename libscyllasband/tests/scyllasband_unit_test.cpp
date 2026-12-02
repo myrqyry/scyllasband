@@ -370,6 +370,18 @@ void targets_suite(const Json& fixture) {
         Engine engine(backend, std::make_unique<FakeBackend>(1.0f, tokenizer));
         expect(engine.default_steps() == 4, "v2 missing-manifest steps fallback");
         expect(engine.default_sampler() == "euler", "v2 missing-manifest sampler fallback");
+        SynthesisOptions plan_options;
+        plan_options.text = "ab.";
+        plan_options.voice = "scylla";
+        const Json standard = plan_text(engine, plan_options).to_json();
+        expect(standard.get("chunks")[0].has("expand_delivery_range") &&
+               !standard.get("chunks")[0].get("expand_delivery_range").boolean(),
+               "standard plan serializes explicit delivery range");
+        plan_options.has_delivery = true;
+        plan_options.delivery_spec = "range=expanded,energy=3.5";
+        const Json expanded = plan_text(engine, plan_options).to_json();
+        expect(expanded.get("chunks")[0].get("expand_delivery_range").boolean(),
+               "expanded plan reports actual delivery range");
         SynthesisOptions options;
         options.steps = 1;
         options.sampler = "heun";
