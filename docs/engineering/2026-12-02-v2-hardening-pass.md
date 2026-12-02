@@ -109,12 +109,18 @@ WebSocket PCM/VRM streaming are implemented and real-model TCP tested.
 #99 new API boundary has opt-in bearer auth, loopback restrictions,
 bounded input/admission/audio, serialized worker ownership and
 cancellation cleanup. API-only factory excludes legacy Lab/RVC routes.
-See `2026-12-02-local-speech-api.md`. Remaining: pre-commit token
-synthesis (not claimed), Python graph in-flight cancellation, native
-alignment/profiles in API, additional audio formats, full legacy Lab
-security audit and Apple qualification. Next: #15 native Python ABI
-backend to reuse native capabilities rather than duplicate them.
-Keep the existing live Aster/RikkaHub bundle and settings unchanged.
+See `2026-12-02-local-speech-api.md`. #15 explicit Python native C ABI
+facade with bounded streaming, native cache/pipeline, alignment and
+cancellation is implemented and real CPU LiteRT/CLI tested. API-only
+factory can opt in to native, including OVR/ARKit/Live2D tracks and
+request-specific cooperative cancellation; verified over real TCP.
+See `2026-12-02-python-native-backend.md`. Remaining: pre-commit token
+synthesis, Python graph in-flight cancellation on the old backend,
+additional audio formats, HTTP disconnect cancellation, full legacy
+Lab security audit and Apple qualification. Next: #48/51 reproducible
+benchmark/doctor and profiling, then #5/6/8/9 cache/prefetch/warmup
+policies based on measured bottlenecks. Keep the existing live
+Aster/RikkaHub bundle and settings unchanged.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.

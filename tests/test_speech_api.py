@@ -180,6 +180,19 @@ class SpeechApiTest(unittest.TestCase):
         r=self.client.post("/v1/audio/speech",headers=headers,content=b'{"model":"scyllasband","input":"one","input":"two","voice":"scylla"}')
         self.assertEqual(r.status_code,400)
         self.assertEqual(self.runtime.calls,0)
+    def test_python_backend_rejects_native_only_profiles_without_synthesis(self):
+        with self.client.websocket_connect("ws://127.0.0.1/v1/audio/speech/stream",headers=HEADERS) as ws:
+            ws.send_json({"type":"start","model":"scyllasband","voice":"scylla","viseme_profiles":["ovr"]})
+            ws.send_json({"type":"append","text":"Hello"})
+            ws.send_json({"type":"commit"})
+            self.assertEqual(ws.receive_json(),{"type":"error","message":"Animation profiles require the native API runtime"})
+        self.assertEqual(self.runtime.calls,0)
+    def test_native_factory_no_fallback_on_invalid_library(self):
+        from scyllasband.playground_server import create_api_app
+        with patch.dict(os.environ,{"SCYLLASBAND_NATIVE_LIBRARY":"/nonexistent/scyllasband.so"}):
+            with TestClient(create_api_app(),base_url="http://127.0.0.1",client=("127.0.0.1",12345)) as client:
+                r=client.post("/v1/audio/speech",json={"model":"scyllasband","voice":"scylla","input":"Hello"},headers=HEADERS)
+                self.assertEqual(r.status_code,500)
     def test_ws_cancel_before_commit(self):
         with self.client.websocket_connect("ws://127.0.0.1/v1/audio/speech/stream",headers=HEADERS) as ws:
             ws.send_json({"type":"start","model":"scyllasband","voice":"scylla"})

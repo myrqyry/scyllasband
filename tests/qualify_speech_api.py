@@ -21,6 +21,7 @@ from scyllasband.playground_server import create_api_app, get_runtime
 from scyllasband.runtime import SynthesisRequest
 
 def main():
+    native_library = os.environ.get("SCYLLASBAND_NATIVE_LIBRARY")
     token = secrets.token_urlsafe(32)
     os.environ["SCYLLASBAND_API_TOKEN"] = token
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
@@ -58,11 +59,20 @@ def main():
             pcm=f.readframes(f.getnframes())
         raw=http("/v1/audio/speech",dict(payload,response_format="pcm"))
         assert pcm==raw
-        direct=get_runtime().synthesize(SynthesisRequest(text=payload["input"],voice_id="scylla",seed=5))
+        request=SynthesisRequest(text=payload["input"],voice_id="scylla",seed=5)
+        if native_library:
+            from scyllasband import NativeScyllasBandRuntime
+            from scyllasband.playground_server import MODEL_DIR
+            with NativeScyllasBandRuntime.from_bundle(MODEL_DIR,library=native_library) as rt:
+                direct=rt.synthesize(request,alignment=True,viseme_profiles=("ovr","arkit","live2d"))
+        else:
+            direct=get_runtime().synthesize(request)
         expected=(np.clip(direct.audio,-1,1)*32767).astype("<i2").tobytes()
         assert raw==expected
         with ws() as conn:
-            conn.send(json.dumps({"type":"start","model":"scyllasband","voice":"scylla","seed":5}))
+            start={"type":"start","model":"scyllasband","voice":"scylla","seed":5}
+            if native_library: start["viseme_profiles"]=["ovr","arkit","live2d"]
+            conn.send(json.dumps(start))
             for fragment in (payload["input"][:14],payload["input"][14:]):
                 conn.send(json.dumps({"type":"append","text":fragment}))
             conn.send('{"type":"commit"}')
@@ -79,6 +89,11 @@ def main():
                 events=h["vrm1"]
                 assert events and events[-1][0]==h["sample_end"]
                 assert all(a[0]<b[0] for a,b in zip(events,events[1:]))
+                if native_library:
+                    alignment=h["alignment"]
+                    assert alignment==direct.metadata["chunks"][tracks]["alignment"]
+                    for name in ("ovr","arkit","live2d"):
+                        assert alignment[name]["events"][-1][0]==h["sample_end"]
                 offset=h["sample_end"]; parts.append(audio); tracks+=1
             assert b"".join(parts)==pcm
         # Cancellation during a multi-target request; no following speech.
@@ -95,7 +110,7 @@ def main():
                 assert h["type"]=="audio",h
                 assert isinstance(conn.recv(timeout=10),bytes)
         assert http("/v1/audio/speech",dict(payload,response_format="pcm"))==pcm
-        print(f"Real local HTTP/WAV/PCM/direct/WS exact: {len(pcm)//2} samples, {tracks} synchronized audio events, {len(voice_list)} voices; cancellation and exact recovery passed")
+        print(f"Real local {'native' if native_library else 'Python'} HTTP/WAV/PCM/direct/WS exact: {len(pcm)//2} samples, {tracks} synchronized audio events, {len(voice_list)} voices; cancellation and exact recovery passed")
     finally:
         server.should_exit=True
         worker.join(15)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Sequence, TextIO
+from typing import TYPE_CHECKING, Any, Iterator, Mapping, Sequence, TextIO
 
 import numpy as np
 
@@ -13,6 +13,9 @@ from .engine import Engine
 from .planner import SynthesisPlan, plan_records, records_from_text
 from .streaming import StreamingEvent, StreamOptions, render_plan, synthesize_plan_stream
 from .text_normalizer import normalize_spoken_text
+
+if TYPE_CHECKING:
+    from .native import NativeScyllasBandRuntime
 
 SUPPORTED_BACKENDS = ("onnx", "litert", "coreml", "coreai")
 SUPPORTED_SAMPLERS = ("heun", "euler", "midpoint", "rk4")
@@ -73,10 +76,33 @@ class ScyllasBandRuntime:
     @classmethod
     def from_bundle(cls, bundle_dir: str | Path, *, backend: str | None = None, backends: Sequence[str] | None = None,
                     threads: int | None = None, compute_units: str | Mapping[str, str] | None = None, validate: bool = True,
-                    **_: Any) -> "ScyllasBandRuntime":
-        """``compute_units`` (Core ML and Core AI): auto (the bundle's recommendation), cpu, gpu, ane (the graphs the bundle
-        lists as accurate on the Neural Engine, the rest on the CPU), or per asset ("gpu,g2p=cpu")."""
+                    native_library: str | Path | None = None, native_cache_dir: str | Path | None = None,
+                    native_pipeline: bool = False, native_accelerator: str | None = None,
+                    **_: Any) -> "ScyllasBandRuntime | NativeScyllasBandRuntime":
+        """Select the Python engine by default, or explicitly supply a trusted native library.
+
+        ``compute_units`` (Python Core ML/Core AI): auto, cpu, gpu, ane, or per asset.
+        Native calls use native_accelerator instead. A requested graph backend
+        must match the native library/bundle; no Python fallback is performed.
+        """
         bundle_dir = Path(bundle_dir)
+        if native_library is not None:
+            from .native import NativeScyllasBandRuntime
+            if compute_units is not None:
+                raise ValueError("Use native_accelerator for the native runtime")
+            if validate:
+                validate_bundle_layout(bundle_dir)
+            runtime = NativeScyllasBandRuntime.from_bundle(bundle_dir,library=native_library,
+                threads=0 if threads is None else threads,accelerator=native_accelerator or "cpu",
+                cache_dir=native_cache_dir,pipeline=native_pipeline)
+            if (backend is not None and backend != runtime.backend) or (
+                    backend is None and backends is not None and runtime.backend not in backends):
+                actual = runtime.backend
+                runtime.close()
+                raise ValueError(f"Requested backend does not match native backend {actual!r}")
+            return runtime
+        if native_cache_dir is not None or native_pipeline or native_accelerator is not None:
+            raise ValueError("Native options require native_library")
         if validate:
             validate_bundle_layout(bundle_dir)
         chosen = backend or next((b for b in (backends or ()) if b in SUPPORTED_BACKENDS), None) or _bundle_backend(bundle_dir)

@@ -368,3 +368,25 @@ when you want a strictly bearer-gated service. See
 To reproduce, install `.[server,server-test]` and run
 `python tests/qualify_speech_api.py` from the repository root with the
 package installed and model bundle present.
+
+### Opt-in native service runtime
+
+For the API-only app, set `SCYLLASBAND_NATIVE_LIBRARY` to the absolute
+path of a trusted built native library (see
+[Python native facade](libscyllasband/README.md#python-native-facade)).
+Optional `SCYLLASBAND_NATIVE_CACHE_DIR` enables the qualified private
+packed-weight cache, and `SCYLLASBAND_NATIVE_PIPELINE=1` enables native
+one-target lookahead. Unavailable libraries/options fail rather than
+switching to the Python engine. The default remains Python; the
+existing Lab UI and runtime selection are unchanged.
+
+With native selected, WebSocket audio JSON additionally contains
+sample-indexed phone/word alignment. Include
+`"viseme_profiles":["ovr","arkit","live2d"]` in the start object
+to request extra tracks. Python-only deployments reject that field
+when nonempty; VRM remains available on both. Cancellation requests
+are forwarded to the native runtime for in-flight cooperative
+cancellation on supported graph backends. The earlier HTTP/disconnect,
+input-commit, format and playback-clock limitations still apply.
+Run the real TCP qualification with the same environment variable
+set to test the native service.

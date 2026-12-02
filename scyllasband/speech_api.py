@@ -37,6 +37,10 @@ class SpeechOptions(BaseModel):
     punctuation_pause_ms: float = Field(default=0., ge=0., le=500., allow_inf_nan=False)
 
 
+class StreamSpeechOptions(SpeechOptions):
+    viseme_profiles: list[Literal["ovr", "arkit", "live2d"]] = Field(default_factory=list, max_length=3)
+
+
 class SpeechRequest(SpeechOptions):
     input: str = Field(min_length=1, max_length=MAX_INPUT)
     response_format: Literal["wav", "pcm"] = "wav"
@@ -113,14 +117,19 @@ def validate(cls, body):
         raise ClientError(400, "Invalid or unsupported speech options") from None
 
 
-def audio_parts(runtime, options, text):
+def audio_parts(runtime, options, text, *, cancel_event=None):
     if not text.strip() or not any(c.isalnum() for c in text) or len(text) > MAX_INPUT:
         raise ClientError(400, "Input must contain speakable text")
     try:
         runtime.voice_for_id(options.voice)
+        profiles = getattr(options, "viseme_profiles", [])
+        native = getattr(runtime, "implementation", None) == "native"
+        if profiles and not native:
+            raise ClientError(400, "Animation profiles require the native API runtime")
+        extra = dict(alignment=True, viseme_profiles=profiles, cancel_event=cancel_event) if native else {}
         stream = runtime.synthesize_stream(
             [{"text": text, "voice": options.voice, "language": options.language}],
-            speed=options.speed, seed=options.seed, punctuation_pause_ms=options.punctuation_pause_ms)
+            speed=options.speed, seed=options.seed, punctuation_pause_ms=options.punctuation_pause_ms, **extra)
     except ValueError:
         raise ClientError(400, "Unknown voice, language or invalid speech input") from None
     offset = 0
@@ -157,6 +166,13 @@ def audio_parts(runtime, options, text):
                             vrm.append([cursor, code])
             metadata = {"type":"audio", "sample_rate":24000, "sample_start":offset, "sample_end":end,
                         "encoding":"pcm_s16le", "vrm1":vrm if valid and cursor == end else None}
+            if native:
+                alignment = event.metadata.get("alignment")
+                if (event.metadata.get("sample_start") != offset or event.metadata.get("sample_end") != end
+                        or not isinstance(alignment, dict)):
+                    raise ClientError(500, "Invalid native alignment")
+                metadata["alignment"] = alignment
+                metadata["vrm1"] = alignment.get("vrm1")
             pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
             offset = end
             yield metadata, pcm
@@ -262,6 +278,13 @@ def install_speech_routes(app, get_runtime, run_lock):
     async def stream(ws: WebSocket):
         admitted = locked = accepted = False
         iterator = watcher = executor = None
+        runtime = None
+        stop = threading.Event()
+
+        def cancel_native():
+            stop.set()
+            if getattr(runtime, "implementation", None) == "native":
+                runtime.cancel(cancel_event=stop)
         try:
             authorize(ws)
             admitted = admission.acquire(blocking=False)
@@ -274,7 +297,7 @@ def install_speech_routes(app, get_runtime, run_lock):
                 start = await ws_json(ws)
                 if start.pop("type", None) != "start":
                     raise ClientError(400, "Expected start")
-                options = validate(SpeechOptions, start)
+                options = validate(StreamSpeechOptions, start)
                 text = ""
                 for _ in range(64):
                     frame = await ws_json(ws)
@@ -300,11 +323,13 @@ def install_speech_routes(app, get_runtime, run_lock):
             async def watch():
                 # Only a cancellation frame is permitted after commit.
                 try:
-                    return "cancelled" if await ws_json(ws) == {"type":"cancel"} else "invalid"
+                    outcome = "cancelled" if await ws_json(ws) == {"type":"cancel"} else "invalid"
                 except WebSocketDisconnect:
-                    return "disconnected"
+                    outcome = "disconnected"
                 except ClientError:
-                    return "invalid"
+                    outcome = "invalid"
+                cancel_native()
+                return outcome
 
             watcher = asyncio.create_task(watch())
             # Pin the generator and its session calls to one worker. Cleanup
@@ -312,13 +337,20 @@ def install_speech_routes(app, get_runtime, run_lock):
             # event loop cancels the ASGI task while native inference runs.
             executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scylla-stream")
             def generate():
-                yield from audio_parts(get_runtime(), options, text)
+                nonlocal runtime
+                runtime = get_runtime()
+                yield from audio_parts(runtime, options, text, cancel_event=stop)
             iterator = generate()
             total = 0
             while not watcher.done():
                 # Do not abandon an active inference call on disconnect: keep
                 # the shared runtime lock until it returns. No PCM queue.
-                part = await asyncio.wrap_future(executor.submit(next_part, iterator))
+                try:
+                    part = await asyncio.wrap_future(executor.submit(next_part, iterator))
+                except Exception:
+                    if watcher.done() and stop.is_set():
+                        break
+                    raise
                 if watcher.done() or part is None:
                     break
                 meta, pcm = part
@@ -350,6 +382,7 @@ def install_speech_routes(app, get_runtime, run_lock):
         finally:
             cleanup = None
             if executor is not None:
+                cancel_native()
                 def finish_worker():
                     try:
                         if iterator is not None:

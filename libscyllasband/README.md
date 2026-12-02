@@ -537,3 +537,61 @@ regenerate the fixtures and run exhaustive Unicode parity. Both generators rejec
 database version to prevent accidental drift. The Python runtime still supports its declared Python
 versions; characters introduced or reclassified in other Unicode versions may differ from the native
 baseline. Upgrading that baseline requires regenerating the tables and fixtures together and rerunning parity.
+
+### Python native facade
+
+The same shared library can be used directly by Python:
+
+```python
+from scyllasband import NativeScyllasBandRuntime, SynthesisRequest
+
+with NativeScyllasBandRuntime.from_bundle(
+    "scyllasband/models/litert",
+    library="/absolute/path/to/libscyllasband_native.so",
+    threads=2,
+) as runtime:
+    result = runtime.synthesize(
+        SynthesisRequest("Hello world.", "scylla", seed=5),
+        alignment=True, viseme_profiles=("ovr", "arkit", "live2d"),
+    )
+```
+
+The library must be a trusted local build with ABI 2.0.0 and the
+required additive V3 timing, group, record, cache and pipeline exports,
+and its linked graph SDK must be available. No discovery or fallback.
+Alternatively pass `native_library=...` to the existing
+`ScyllasBandRuntime.from_bundle` (native_cache_dir, native_pipeline,
+native_accelerator are the corresponding opt-in options). The selected
+graph backend must match any requested backend. Do not pass Python
+compute_units or assume the native runtime exposes Python Engine
+internals. Native and NumPy noise generation differ.
+
+The native facade provides plan_text/plan_records/plan_group,
+synthesize/render_records/render_group, synthesize_stream and
+synthesize_group_stream. Use shared SynthesisRequest and streaming
+options (alignment=True, viseme_profiles, pause_ms and
+punctuation_pause_ms). Optional cache_dir and pipeline=True require
+the qualified native backend/accelerator described above. All arrays
+and JSON returned to Python own their memory.
+
+Streaming iterators use a bounded handoff and must be exhausted or
+closed; use contextlib.closing if breaking early:
+
+```python
+from contextlib import closing
+with closing(runtime.synthesize_stream(
+    [{"text": "Hello.", "voice": "scylla"}], alignment=True
+)) as events:
+    for event in events:
+        if event.type == "audio_chunk":
+            # event.audio and event.metadata own their data
+            play(event.audio, event.sample_rate)
+```
+
+Cancel from another thread with runtime.cancel(); it signals native
+cooperative cancellation and raises NativeCancelled in the stream.
+For a caller-provided threading.Event, pass it as cancel_event to
+the stream and use runtime.cancel(cancel_event=that_event) to target
+that particular operation. Do not close a busy runtime; close/cancel
+and finish the stream before releasing it. Only Linux x86-64 LiteRT CPU
+has been qualified through this facade so far.

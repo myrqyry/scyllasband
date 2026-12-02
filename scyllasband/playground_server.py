@@ -5,6 +5,7 @@ import base64
 import binascii
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -293,5 +294,19 @@ install_speech_routes(app, get_runtime, RUN_LOCK)
 def create_api_app() -> FastAPI:
     """API-only deployment, without the Lab UI or unauthenticated legacy routes."""
     service = FastAPI(title="Scylla Local Speech", docs_url=None, redoc_url=None, openapi_url=None)
-    install_speech_routes(service, get_runtime, RUN_LOCK)
+    native_library = os.environ.get("SCYLLASBAND_NATIVE_LIBRARY")
+    cache_dir = os.environ.get("SCYLLASBAND_NATIVE_CACHE_DIR") or None
+    pipeline = os.environ.get("SCYLLASBAND_NATIVE_PIPELINE", "0")
+    if pipeline not in ("0", "1"):
+        raise ValueError("SCYLLASBAND_NATIVE_PIPELINE must be 0 or 1")
+    if not native_library and (cache_dir or pipeline == "1"):
+        raise ValueError("Native cache/pipeline require SCYLLASBAND_NATIVE_LIBRARY")
+
+    @lru_cache(maxsize=1)
+    def native_runtime():
+        from .native import NativeScyllasBandRuntime
+        return NativeScyllasBandRuntime.from_bundle(MODEL_DIR, library=native_library,
+            cache_dir=cache_dir, pipeline=pipeline == "1")
+
+    install_speech_routes(service, native_runtime if native_library else get_runtime, RUN_LOCK)
     return service
