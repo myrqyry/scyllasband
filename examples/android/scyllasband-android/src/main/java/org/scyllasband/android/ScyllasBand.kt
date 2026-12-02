@@ -118,7 +118,7 @@ class ScyllasBand private constructor(
         )
     }
 
-    /** Stops requests already issued, at their next graph call. Safe to call from any thread. */
+    /** Stops issued requests at graph boundaries or during supported LiteRT CPU invocations. Safe from any thread. */
     fun cancel() {
         // Under handleLock so close() cannot destroy the runtime while this call is using it.
         synchronized(handleLock) {

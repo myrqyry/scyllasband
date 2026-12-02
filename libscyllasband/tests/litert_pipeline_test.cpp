@@ -93,6 +93,7 @@ public:
     ObservedBackend(const BackendOptions& options, Probe& probe)
         : graph_(make_backend(options)), probe_(probe) {}
     const char* name() const override { return graph_->name(); }
+    void set_cancel_check(std::function<bool()> predicate) override { graph_->set_cancel_check(std::move(predicate)); }
     bool supports_pipeline() const override { return graph_->supports_pipeline(); }
     std::unique_ptr<Graph> open(const std::string& component, const Json& spec) override {
         return std::make_unique<ObservedGraph>(graph_->open(component, spec), probe_, component.rfind("vocoder", 0) == 0, component.rfind("vector_estimator", 0) == 0);

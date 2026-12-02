@@ -90,6 +90,7 @@ void gaussian_noise(uint64_t seed, int64_t count, float temperature, float* out)
 Engine::Engine(const BackendOptions& options) : Engine(options, make_backend(options)) {}
 
 Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) : backend_(std::move(backend)), bundle_dir_(options.bundle_dir) {
+    backend_->set_cancel_check([state = cancellation_]() noexcept { return state->cancelled(); });
     const std::filesystem::path manifest_path = std::filesystem::path(bundle_dir_) / "manifest.json";
     if (!std::filesystem::is_regular_file(manifest_path)) throw std::invalid_argument("No manifest.json in " + bundle_dir_);
     manifest_ = Json::parse_file(manifest_path.string());
@@ -283,13 +284,17 @@ Graph& Engine::graph(const std::string& component) {
 }
 
 void Engine::check_cancelled() const {
-    if (stop_lookahead_.load() || cancel_generation_.load() != active_generation_) throw CancelledError();
+    if (cancellation_->cancelled()) throw CancelledError();
 }
 
 GraphOutput Engine::run(const std::string& component, const std::vector<TensorView>& inputs,
                         const std::shared_ptr<BindingScope>& scope) {
     check_cancelled();
-    return scope ? graph(component).run_scoped(inputs, scope) : graph(component).run(inputs);
+    Graph& session = graph(component);
+    check_cancelled();  // graph creation may be expensive
+    auto output = scope ? session.run_scoped(inputs, scope) : session.run(inputs);
+    check_cancelled();  // never emit cancelled output, even if the delegate cannot interrupt
+    return output;
 }
 
 const Engine::Bucket& Engine::bucket(int64_t frames) const {

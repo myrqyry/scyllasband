@@ -104,6 +104,11 @@ A runtime serializes its requests; use separate runtimes for concurrent synthesi
 the calling thread and audio pointers are valid only during the callback; returning nonzero stops the
 request. Errors return a status and set the thread-local `scyllasband_last_error()`.
 
+Cancellation is checked before graph creation, before graph execution and after it returns. LiteRT CPU
+also registers a cooperative SDK cancellation callback when supported. A delegated kernel may run
+to completion before the SDK polls again. The model and its buffers remain alive until the invocation
+returns; cancelled output is discarded, and subsequent requests can reuse the runtime.
+
 ### Optional streaming pipeline
 
 On Linux x86-64 with the LiteRT CPU backend, call

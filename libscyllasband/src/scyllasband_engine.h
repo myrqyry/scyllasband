@@ -38,11 +38,6 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-class CancelledError : public std::runtime_error {
-public:
-    CancelledError() : std::runtime_error("Synthesis was cancelled") {}
-};
-
 struct Voice {
     std::string id;
     std::vector<std::string> languages;
@@ -116,13 +111,13 @@ public:
 
     // Cancellation: a request records cancel_generation() when it is issued and passes it to begin_request();
     // request_cancel() then stops every request issued before it, including one still waiting for the runtime.
-    uint64_t cancel_generation() const { return cancel_generation_.load(); }
-    void begin_request(uint64_t generation) { active_generation_ = generation; }
-    void request_cancel() { cancel_generation_.fetch_add(1); }
+    uint64_t cancel_generation() const { return cancellation_->generation.load(); }
+    void begin_request(uint64_t generation) { cancellation_->active.store(generation); }
+    void request_cancel() { cancellation_->generation.fetch_add(1); }
     void check_cancelled() const;
     // Only the owner of a bounded speculative task may set/reset this; join before resetting.
-    void stop_lookahead() { stop_lookahead_.store(true); }
-    void reset_lookahead_stop() { stop_lookahead_.store(false); }
+    void stop_lookahead() { cancellation_->stop_lookahead.store(true); }
+    void reset_lookahead_stop() { cancellation_->stop_lookahead.store(false); }
 
 private:
     struct Bucket {
@@ -155,9 +150,15 @@ private:
     std::unique_ptr<G2P> g2p_;
     std::mutex graphs_mutex_;
     std::map<std::string, std::unique_ptr<Graph>> graphs_;
-    std::atomic<uint64_t> cancel_generation_{0};
-    std::atomic<bool> stop_lookahead_{false};
-    uint64_t active_generation_ = 0;
+    struct CancellationState {
+        std::atomic<uint64_t> generation{0}, active{0};
+        std::atomic<bool> stop_lookahead{false};
+        bool cancelled() const noexcept {
+            return stop_lookahead.load() || generation.load() != active.load();
+        }
+    };
+    // Compiled models retain shared ownership of this state, never an Engine pointer.
+    std::shared_ptr<CancellationState> cancellation_ = std::make_shared<CancellationState>();
 };
 
 // --- planning and streaming ---------------------------------------------------------------------------------------

@@ -83,3 +83,32 @@ tests and controlled latency measurements.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.
+
+### #13: cooperative native cancellation
+
+LiteRT CPU registers LiteRtSetCompiledModelCancellationFunction when
+supported. Compiled models retain shared atomic cancellation state, never
+an Engine pointer. The callback observes both request-generation cancellation
+and the pipeline's request-local speculative stop. A cancellation observed
+by the callback maps the SDK's generic invoke failure to CancelledError;
+no failed/cancelled output or cached scope is published. All backends now
+check cancellation before and after graph creation/invocation. Existing
+request generation semantics and ABI layout remain unchanged.
+
+Real vocoder_128 test initially failed (no SDK polls). After implementation
+it cancels on the third SDK poll of a single invocation (two prior polls
+allowed), reports CancelledError, and resumes with byte-identical PCM.
+67 SDK polls across baseline, aborted invocation and recovery. Full CTest
+13/13 passed including prior real binding/pipeline/parity tests. Python
+78 passed/1 existing skip. Linux x86-64 installed ai-edge-litert 2.3.0,
+staged C headers 2.2.0. Android arm64/x86_64 libraries in RikkaHub export
+the cancellation symbol; actual Android execution not yet qualified.
+Delegated kernels may not poll internally; cancellation is cooperative,
+not a guaranteed immediate interruption.
+
+Cache APIs (#12): typed CPU/GPU options declarations exist in the staged
+headers but the corresponding cache configuration symbols are absent
+from both the installed Linux 2.3.0 library and the inspected RikkaHub
+Android binaries. Do not link unexported symbols or invent opaque TOML
+keys. Need a supported SDK export/configuration path and verified cache
+creation, reuse and model/SDK invalidation before claiming persistence.

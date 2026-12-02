@@ -149,8 +149,9 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* run
 SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_stream(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
                                                                 ScyllasBandEventCallback callback, void* user_data);
 
-/* Stops, at their next graph call, the requests already issued on `runtime` (running or waiting for it); later
-   requests are unaffected. Safe to call from any thread. */
+/* Stops requests already issued on `runtime` (running or waiting for it); later requests are unaffected.
+   LiteRT CPU can poll during a compiled invocation; other backends/delegated kernels may stop only
+   at graph boundaries. Safe to call from any thread. */
 SCYLLASBAND_API void scyllasband_cancel(ScyllasBandRuntime* runtime);
 
 SCYLLASBAND_API void scyllasband_audio_free(ScyllasBandAudio* audio);

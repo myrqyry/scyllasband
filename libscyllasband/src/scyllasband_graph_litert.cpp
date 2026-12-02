@@ -13,6 +13,7 @@
 #include "litert/c/litert_tensor_buffer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -72,7 +73,9 @@ std::string runtime_library_dir() {
 
 class Model {
 public:
-    Model(LiteRtEnvironment env, const std::string& path, int threads, int accelerator) : env_(env) {
+    Model(LiteRtEnvironment env, const std::string& path, int threads, int accelerator,
+          std::function<bool()> cancel_check)
+        : env_(env), cancel_check_(std::move(cancel_check)) {
         check(LiteRtCreateModelFromFile(env, path.c_str(), &model_), "loading " + path);
         LiteRtHwAcceleratorSet hardware = kLiteRtHwAcceleratorCpu;
         if (accelerator == SCYLLASBAND_ACCELERATOR_GPU || accelerator == SCYLLASBAND_ACCELERATOR_AUTO) hardware = kLiteRtHwAcceleratorGpu | kLiteRtHwAcceleratorCpu;
@@ -82,6 +85,10 @@ public:
             LiteRtDestroyModel(model_);
             check(status, "compiling " + path);
         }
+        // CPU callback registration is best-effort on SDKs that cannot support it;
+        // the Engine retains pre/post graph cancellation checks on every backend.
+        if (accelerator == SCYLLASBAND_ACCELERATOR_CPU && cancel_check_)
+            LiteRtSetCompiledModelCancellationFunction(compiled_, this, &Model::poll_cancel);
     }
     ~Model() {
         for (auto& [name, signature] : signatures_) {
@@ -146,12 +153,23 @@ public:
     }
 
     void run(Signature& sig) {
-        check(LiteRtRunCompiledModel(compiled_, sig.index, sig.inputs.size(), sig.inputs.data(), sig.outputs.size(), sig.outputs.data()), "running");
+        observed_cancel_.store(false);
+        const auto status = LiteRtRunCompiledModel(compiled_, sig.index, sig.inputs.size(), sig.inputs.data(),
+                                                   sig.outputs.size(), sig.outputs.data());
+        if (observed_cancel_.load() || status == kLiteRtStatusCancelled) throw CancelledError();
+        check(status, "running");
     }
 
     std::mutex mutex;
 
 private:
+    static bool poll_cancel(void* data) noexcept {
+        auto& self = *static_cast<Model*>(data);
+        if (!self.cancel_check_()) return false;
+        self.observed_cancel_.store(true);
+        return true;
+    }
+
     LiteRtStatus compile(LiteRtHwAcceleratorSet hardware, int threads) {
         LiteRtOptions options = nullptr;
         check(LiteRtCreateOptions(&options), "creating options");
@@ -177,6 +195,8 @@ private:
     }
 
     LiteRtEnvironment env_;
+    std::function<bool()> cancel_check_;
+    std::atomic<bool> observed_cancel_{false};
     LiteRtModel model_ = nullptr;
     LiteRtCompiledModel compiled_ = nullptr;
     std::map<std::string, Signature> signatures_;
@@ -314,11 +334,15 @@ public:
         return false;
 #endif
     }
+    void set_cancel_check(std::function<bool()> predicate) override {
+        if (!models_.empty()) throw std::logic_error("Set cancellation before opening LiteRT models");
+        cancel_check_ = std::move(predicate);
+    }
     std::unique_ptr<Graph> open(const std::string& component, const Json& spec) override {
         const Json& artifact = spec.get("artifacts").get("litert");
         const std::string path = options_.bundle_dir + "/" + artifact.get("path").str();
         std::shared_ptr<Model>& model = models_[path];
-        if (!model) model = std::make_shared<Model>(env_, path, threads(), options_.accelerator);
+        if (!model) model = std::make_shared<Model>(env_, path, threads(), options_.accelerator, cancel_check_);
         std::string signature = artifact.get("signature").str("serving_default");
         try {
             return std::make_unique<LiteRtGraph>(model, signature, spec, options_.accelerator == SCYLLASBAND_ACCELERATOR_CPU);
@@ -335,6 +359,7 @@ private:
     }
 
     BackendOptions options_;
+    std::function<bool()> cancel_check_;
     std::string library_dir_;
     LiteRtEnvironment env_ = nullptr;
     std::map<std::string, std::shared_ptr<Model>> models_;

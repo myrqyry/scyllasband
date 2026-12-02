@@ -71,6 +71,7 @@ public:
     ObservedBackend(const BackendOptions& options, Probe& probe, bool full)
         : inner_(make_backend(options)), probe_(probe), full_(full) {}
     const char* name() const override { return inner_->name(); }
+    void set_cancel_check(std::function<bool()> predicate) override { inner_->set_cancel_check(std::move(predicate)); }
     std::unique_ptr<Graph> open(const std::string& component, const Json& spec) override {
         auto graph = inner_->open(component, spec);
         if (component.rfind("vector_estimator", 0) != 0) return graph;

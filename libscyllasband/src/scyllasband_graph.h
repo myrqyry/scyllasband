@@ -4,11 +4,18 @@
 #include "scyllasband_json.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace scyllasband {
+
+class CancelledError : public std::runtime_error {
+public:
+    CancelledError() : std::runtime_error("Synthesis was cancelled") {}
+};
 
 enum class DType { f32, i64, b8 };
 
@@ -54,6 +61,8 @@ public:
     virtual const char* name() const = 0;  // the manifest artifact key: "onnx" or "litert"
     virtual std::string accelerator() const { return "cpu"; }
     virtual bool supports_pipeline() const { return false; }
+    // Set once before opening graphs; predicate is noexcept and thread-safe.
+    virtual void set_cancel_check(std::function<bool()>) {}
     virtual std::unique_ptr<Graph> open(const std::string& component, const Json& spec) = 0;
 };
 
