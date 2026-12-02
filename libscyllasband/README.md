@@ -347,6 +347,62 @@ or nine decimal seconds for Audacity. Sentence/word text export refuses
 unlabelled words; phone export remains available. Zero-length controls
 remain in JSON but are omitted from label/caption files.
 
+### Additional animation profiles
+
+The `ScyllasBandTimingV3` append-only extension adds independent
+OVR, ARKit and Live2D pose tracks on the same sample clock. It requires
+alignment; VRM-1 remains available and unchanged. V1/V2 initializers
+retain their existing write sizes and behavior.
+
+```c
+ScyllasBandTimingV3 timing;
+scyllasband_timing_v3_init(&timing);
+timing.base.alignment = 1;
+timing.profiles = SCYLLASBAND_VISEME_OVR | SCYLLASBAND_VISEME_ARKIT |
+                  SCYLLASBAND_VISEME_LIVE2D;
+/* Pass &timing.base.base to the existing timed/record/group functions. */
+```
+
+The CLI supports repeatable `--viseme-profile ovr|arkit|live2d|all`
+arguments and automatically enables alignment when one is selected.
+Each selected track is added to the alignment object under
+`ovr`, `arkit` or `live2d`, containing `channels` (ordered string
+array) and `events` (pairs [exclusive absolute end sample, coefficient
+array]). The first interval begins at the AUDIO event's sample_start;
+adjacent identical poses merge within a target, and all selected
+tracks end at sample_end. Each vector is a full replacement, not a
+delta. Chain silence is neutral. Unsupported phone mappings return
+null for the selected track, not a partial/misaligned timeline.
+
+- OVR: Meta's 15 channels in documented order, from sil to ou.
+  One-hot local IPA-to-viseme mapping, including consonant groups.
+- ARKit: nine mouth/jaw coefficients, using the official names.
+  Values are in [0,1]; symmetric stretch/press pairs, no eye/brow
+  movements, jaw openness, closure, rounding, pucker and lower lip roll.
+- Live2D: standard ParamMouthOpenY [0,1] and ParamMouthForm [-1,1].
+  Negative form approximates rounding and positive form approximates
+  spreading on suitable models; individual Cubism rigs can differ.
+
+These are deterministic, approximate phoneme-driven poses, **not**
+the output of Oculus LipSync, ARKit face tracking or a Live2D facial
+motion model. There is no coarticulation, calibrated character rig,
+tracking or smoothing in the engine. Consumers can interpolate and
+retarget them on the audio playback clock. OVR channel order and
+English phone group examples: [Meta LipSync guide](https://developers.meta.com/vr/documentation/native/audio-ovrlipsync-native/)
+and [Meta Voice SDK viseme enum](https://developers.meta.com/vr/reference/voice/v67/enum_meta_wit_ai_t_t_s_data_viseme/).
+Apple channel names: [ARFaceAnchor.BlendShapeLocation](https://developer.apple.com/documentation/arkit/arfaceanchor/blendshapelocation).
+Cubism names/ranges: [Live2D standard parameters](https://docs.live2d.com/en/cubism-editor-manual/standard-parameter-list/).
+Local preset weights and extended IPA mapping are project choices,
+not specified by those documents.
+
+```bash
+scyllasband_speak --bundle models/litert --voice scylla \
+    --text "Peter bought five things." --viseme-profile all \
+    --output speech.wav --metadata speech.json
+```
+
+No animation SDKs or new dependencies are required.
+
 ### Optional streaming pipeline
 
 On Linux x86-64 with the LiteRT CPU backend, call

@@ -116,6 +116,21 @@ typedef struct {
     uint32_t reserved2;
 } ScyllasBandTimingV2;
 
+/* Extra animation tracks, independently selected. Existing VRM output stays
+   available when alignment is enabled. These are heuristic phoneme-driven
+   poses, not the Meta/Apple/Live2D SDKs or measured facial motion. */
+typedef enum {
+    SCYLLASBAND_VISEME_OVR = 1,
+    SCYLLASBAND_VISEME_ARKIT = 2,
+    SCYLLASBAND_VISEME_LIVE2D = 4
+} ScyllasBandVisemeProfile;
+
+typedef struct {
+    ScyllasBandTimingV2 base;
+    uint32_t profiles;   /* bitmask of ScyllasBandVisemeProfile, requires base.alignment = 1 */
+    uint32_t reserved3;  /* must be zero */
+} ScyllasBandTimingV3;
+
 /* A text record with its own speaker, locale and delivery. Strings borrowed
    for the duration of the call. Voice is required; language/delivery optional. */
 typedef struct {
@@ -127,6 +142,7 @@ typedef struct {
 
 SCYLLASBAND_API void scyllasband_timing_init(ScyllasBandTiming* timing);
 SCYLLASBAND_API void scyllasband_timing_v2_init(ScyllasBandTimingV2* timing);
+SCYLLASBAND_API void scyllasband_timing_v3_init(ScyllasBandTimingV3* timing);
 
 typedef struct {
     float* samples;

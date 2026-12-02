@@ -698,21 +698,104 @@ int vrm_code(const std::string& phone) {
     return -1;
 }
 
+// OVR channel order follows Meta's 15-viseme interface. Extended IPA
+// categories are local heuristic choices; acoustic tone tokens are neutral.
+int ovr_code(const std::string& phone) {
+    if (vrm_code(phone) < 0) return -1;
+    const auto value = unicode::decode(phone);
+    if (value.size() != 1) return 0;
+    static constexpr std::u32string_view classes[] = {
+        U"hʔ124567ˈˌː̩̪̃ʲ", U"pbm", U"fvβ", U"θð", U"tdɗɾ", U"kgɡŋcɟxɣ",
+        U"ʃʒçʐʝ", U"sz", U"nlɲʎ", U"rɹʁɚɜ", U"aɐɑɒʌə", U"æɛeœ",
+        U"iɪjᵻ", U"oɔø", U"uʊɯwy"
+    };
+    for (int i = 0; i < 15; ++i)
+        if (classes[i].find(value.front()) != std::u32string_view::npos) return i;
+    return -1;
+}
+
+// Ordered pose vectors. ARKit and Live2D weights are deliberately simple
+// local presets, not facial capture predictions. Every event is a full
+// replacement vector so consumers never accidentally retain stale weights.
+struct MouthTrack {
+    std::vector<std::string> channels;
+    Json::Array events;
+    std::vector<double> previous;
+    bool valid = true;
+
+    void append(int64_t end, std::vector<double> values) {
+        if (!events.empty() && values == previous) {
+            events.back() = Json(Json::Array{Json(end), Json::array_of(values)});
+        } else {
+            events.emplace_back(Json::Array{Json(end), Json::array_of(values)});
+            previous = std::move(values);
+        }
+    }
+    Json finish() {
+        if (!valid) return Json();
+        Json out{Json::Object{}};
+        out.set("channels", Json::array_of(channels));
+        out.set("events", Json(std::move(events)));
+        return out;
+    }
+};
+
+std::vector<double> arkit_pose(int code) {
+    // jawOpen, mouthClose, mouthFunnel, mouthPucker, stretch L/R,
+    // press L/R, mouthRollLower. Symmetric mouth-only controls.
+    static constexpr int poses[15][9] = {
+        {0,0,0,0,0,0,0,0,0}, {6,65,0,0,0,0,70,70,0}, {12,0,0,0,12,12,0,0,70},
+        {18,0,0,0,18,18,0,0,0}, {20,0,0,0,10,10,0,0,0}, {28,0,0,0,0,0,0,0,0},
+        {24,0,38,20,0,0,0,0,0}, {12,0,0,0,38,38,0,0,0}, {22,0,0,0,10,10,0,0,0},
+        {24,0,22,18,0,0,0,0,0}, {82,0,0,0,4,4,0,0,0}, {48,0,0,0,55,55,0,0,0},
+        {26,0,0,0,65,65,0,0,0}, {58,0,78,18,0,0,0,0,0}, {24,0,38,82,0,0,0,0,0}
+    };
+    std::vector<double> out;
+    for (int value : poses[code]) out.push_back(value / 100.0);
+    return out;
+}
+
+std::vector<double> live2d_pose(int code) {
+    // Mouth opening and mouth form; negative form approximates rounding
+    // on a conventionally rigged model, not a universal Cubism geometry.
+    static constexpr int poses[15][2] = {
+        {0,0}, {0,0}, {10,15}, {20,15}, {20,10}, {30,0},
+        {25,-25}, {12,40}, {22,10}, {25,-20}, {85,0},
+        {50,55}, {28,70}, {60,-65}, {28,-85}
+    };
+    return {poses[code][0]/100.0, poses[code][1]/100.0};
+}
+
 Json build_alignment(const std::vector<std::string>& phones, const std::vector<int>& durations,
-                     const std::vector<AlignmentWord>& words, int hop, int64_t start, int64_t pause, int64_t end) {
+                     const std::vector<AlignmentWord>& words, int hop, int64_t start, int64_t pause, int64_t end, uint32_t profiles) {
     if (phones.size() != durations.size() || hop <= 0 || pause < 0 || end < start || pause > end - start)
         throw std::logic_error("Invalid alignment timing");
     std::vector<int64_t> offsets{start + pause};
     Json::Array phone_intervals, word_intervals, visemes;
     int last_code = -1;
     bool supported = true;
+    MouthTrack ovr{{"sil","PP","FF","TH","DD","kk","CH","SS","nn","RR","aa","E","ih","oh","ou"}};
+    MouthTrack arkit{{"jawOpen","mouthClose","mouthFunnel","mouthPucker","mouthStretchLeft","mouthStretchRight",
+                       "mouthPressLeft","mouthPressRight","mouthRollLower"}};
+    MouthTrack live2d{{"ParamMouthOpenY","ParamMouthForm"}};
+    auto emit_profiles = [&](int64_t to, int code) {
+        if (!profiles) return;
+        if (code < 0) { ovr.valid = arkit.valid = live2d.valid = false; return; }
+        if (profiles & 1) {
+            std::vector<double> values(15, 0);
+            values[static_cast<std::size_t>(code)] = 1;
+            ovr.append(to, std::move(values));
+        }
+        if (profiles & 2) arkit.append(to, arkit_pose(code));
+        if (profiles & 4) live2d.append(to, live2d_pose(code));
+    };
     auto emit_viseme = [&](int64_t to, int code) {
         if (code < 0) { supported = false; return; }
         if (last_code == code) visemes.back() = Json(Json::Array{Json(to), Json(code)});
         else visemes.emplace_back(Json::Array{Json(to), Json(code)});
         last_code = code;
     };
-    if (pause) emit_viseme(start + pause, 0);
+    if (pause) { emit_viseme(start + pause, 0); emit_profiles(start + pause, 0); }
     for (std::size_t i = 0; i < phones.size(); ++i) {
         const auto from = offsets.back();
         if (durations[i] < 0 || static_cast<int64_t>(durations[i]) > (end - from) / hop)
@@ -723,6 +806,12 @@ Json build_alignment(const std::vector<std::string>& phones, const std::vector<i
         const int code = vrm_code(phones[i]);
         if (code < 0 || (is_non_acoustic_modifier(phones[i]) && durations[i] != 0)) supported = false;
         if (to > from) emit_viseme(to, code);
+        if (profiles) {
+            const int pose = ovr_code(phones[i]);
+            if (pose < 0 || (is_non_acoustic_modifier(phones[i]) && durations[i] != 0))
+                ovr.valid = arkit.valid = live2d.valid = false;
+            if (to > from) emit_profiles(to, pose);
+        }
     }
     if (offsets.back() != end) throw std::logic_error("Phone durations do not cover decoded audio");
     for (std::size_t i = 0; i < words.size(); ++i) {
@@ -747,6 +836,9 @@ Json build_alignment(const std::vector<std::string>& phones, const std::vector<i
     result.set("phones", Json(std::move(phone_intervals)));
     result.set("words", Json(std::move(word_intervals)));
     result.set("vrm1", supported ? Json(std::move(visemes)) : Json());
+    if (profiles & 1) result.set("ovr", ovr.finish());
+    if (profiles & 2) result.set("arkit", arkit.finish());
+    if (profiles & 4) result.set("live2d", live2d.finish());
     return result;
 }
 
@@ -1168,7 +1260,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             }
             if (options.alignment) metadata.set("alignment",
                 build_alignment(current.phones, result.durations, current.words, engine.latent_hop(),
-                                sample_offset, pause, sample_offset + static_cast<int64_t>(audio.size())));
+                                sample_offset, pause, sample_offset + static_cast<int64_t>(audio.size()), options.viseme_profiles));
             sample_offset += static_cast<int64_t>(audio.size());
             chunk_metadata.push(metadata);
             send(StreamEvent{StreamEvent::kAudio, &chunk, 0, &audio, metadata});

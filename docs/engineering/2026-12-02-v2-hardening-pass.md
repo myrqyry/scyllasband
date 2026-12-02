@@ -94,11 +94,13 @@ See `2026-12-02-native-dialogue.md`. #33/35 native model-duration
 phone/G2P-word alignment, synchronized audio-event metadata, and
 offline SRT/VTT/Audacity exports are implemented. #34 includes the
 VRM-1 vowel profile, with sample-indexed Vietnamese tone support.
-See `2026-12-02-native-alignment.md`. Remaining #34 profiles:
-OVR/ARKit/Live2D, with explicitly qualified mapping rather than
-claiming anatomically exact articulation. Native mobile wrappers
-still need the opt-in controls. Next: extend the animation profiles
-or expose the verified native API through the mobile wrappers.
+See `2026-12-02-native-alignment.md`. #34 additional OVR/ARKit/Live2D
+profiles are implemented as opt-in sample-indexed heuristic pose
+tracks with documented channel names/ranges; see
+`2026-12-02-native-viseme-profiles.md`. No claim of anatomically exact
+articulation or actual SDK facial tracking. Next: expose these verified
+native controls and audio-event metadata through Android and Apple
+wrappers, with real isolated device qualification where possible.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.

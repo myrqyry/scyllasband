@@ -199,6 +199,7 @@ struct SynthesisOptions {
     double inter_chain_pause_ms = 0.0;
     bool sample_offsets = false;
     bool alignment = false;
+    uint32_t viseme_profiles = 0;
 };
 
 Plan plan_text(Engine& engine, const SynthesisOptions& options);

@@ -115,6 +115,15 @@ void apply_timing(SynthesisOptions& options, const ScyllasBandTiming* timing) {
         options.alignment = alignment != 0;
         options.sample_offsets = options.alignment;
     }
+    if (timing->struct_size >= sizeof(ScyllasBandTimingV3)) {
+        uint32_t profiles = 0, reserved = 0;
+        const auto* bytes = reinterpret_cast<const unsigned char*>(timing);
+        std::memcpy(&profiles, bytes + offsetof(ScyllasBandTimingV3, profiles), sizeof(profiles));
+        std::memcpy(&reserved, bytes + offsetof(ScyllasBandTimingV3, reserved3), sizeof(reserved));
+        require((profiles & ~uint32_t{7}) == 0 && reserved == 0 && (!profiles || options.alignment),
+                "Invalid viseme profile extension");
+        options.viseme_profiles = profiles;
+    }
 }
 
 std::vector<SpeechRecord> records_from(const ScyllasBandRecord* records, uint32_t count) {
@@ -336,6 +345,10 @@ void scyllasband_timing_init(ScyllasBandTiming* timing) {
 
 void scyllasband_timing_v2_init(ScyllasBandTimingV2* timing) {
     if (timing) *timing = ScyllasBandTimingV2{{sizeof(ScyllasBandTimingV2), 0, 0.0}, 0, 0};
+}
+
+void scyllasband_timing_v3_init(ScyllasBandTimingV3* timing) {
+    if (timing) *timing = ScyllasBandTimingV3{{{sizeof(ScyllasBandTimingV3), 0, 0.0}, 0, 0}, 0, 0};
 }
 
 ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request, ScyllasBandAudio* out_audio) {
