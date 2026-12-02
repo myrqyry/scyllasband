@@ -223,7 +223,13 @@ def normalizer_cases() -> list[dict]:
 
 
 def unicode_cases() -> list[dict]:
+    # Match the native table generator's pinned Unicode baseline.
+    if unicodedata.unidata_version != "15.0.0":
+        raise RuntimeError("Regenerate Unicode fixtures using CPython 3.12 (Unicode 15.0.0)")
     samples = ["ÀÉÎÕÜ Ñ İstanbul ΣΑΣ Москва ẞ", "é Å Å ẛ̣ q̣̇ 각", "Việt Nam"]
+    # Unicode 15 Nag Mundari combining marks must be canonically ordered.
+    samples.extend(["\U0001e4d0\U0001e4ec\U0001e4ed\U0001e4ee\U0001e4ef",
+                    "\U0001e4ec\U0001e4ee", "a\U0001e4ec\u0323"])
     return [dict(text=text, lower=text.lower(), nfc=unicodedata.normalize("NFC", text)) for text in samples]
 
 

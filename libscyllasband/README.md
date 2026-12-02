@@ -190,5 +190,9 @@ PYTHONPATH=.. python tests/parity_harness.py --library build/litert/libscyllasba
 Configure with `-DSCYLLASBAND_PARITY_BUNDLE=<bundle> -DSCYLLASBAND_PARITY_PYTHON=<python>` to run it under
 `ctest` as `scyllasband_parity`.
 
-The Unicode tables in `src/scyllasband_unicode_tables.inc` come from Python's `unicodedata`; regenerate them
-with `python tools/generate_unicode_tables.py`.
+The Unicode tables in `src/scyllasband_unicode_tables.inc` are pinned to Unicode 15.0.0 (CPython 3.12).
+Regenerate them with `python3.12 tools/generate_unicode_tables.py`, and use the same Python version to
+regenerate the fixtures and run exhaustive Unicode parity. Both generators reject a different Unicode
+database version to prevent accidental drift. The Python runtime still supports its declared Python
+versions; characters introduced or reclassified in other Unicode versions may differ from the native
+baseline. Upgrading that baseline requires regenerating the tables and fixtures together and rerunning parity.

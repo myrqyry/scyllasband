@@ -45,6 +45,26 @@ from native generated Unicode 14.0.0 tables versus Python 3.12 Unicode
 Do not silently change the comparator or Unicode baseline without deciding
 supported Python/Unicode compatibility and qualifying multilingual behavior.
 
+### Follow-up: Unicode parity resolved
+
+The native baseline is now Unicode 15.0.0, matching the active CPython 3.12
+runtime. Regenerated tables with the existing generator, pinned the version
+for both generators, and added three Nag Mundari NFC regression fixtures
+that failed against the original tables. Regeneration is byte-identical;
+both generators reject incompatible Unicode versions before writing.
+Python's supported version range is unchanged; exhaustive parity is qualified
+against the pinned Unicode database, not every possible Python version.
+
+Fresh full real-bundle harness after all previous changes and this fix:
+- 180 frontend cases, zero normalization/segmentation,
+  lowercase or NFC mismatches.
+- 24 sentence targets across Scylla, Ink and Max;
+  matching G2P and durations, zero relative latent error, identical injected-noise audio.
+- 13 long-form targets, 1,912,832 samples,
+  matching metadata and waveform, reproducible native synthesis.
+- Harness exit 0, zero failures. Native CTest 9/9, Python 78 passed/1 skipped.
+
+
 ## Continuation
 
 Next: #1 scoped invariant input binding in native LiteRT, ensuring model
