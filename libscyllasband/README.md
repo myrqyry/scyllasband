@@ -130,6 +130,49 @@ backend select the extracted installer; the original initialize method and
 existing extracted bundle are unchanged. Check `usesApkModelRegions` to know
 which path was selected.
 
+### Optional persistent LiteRT CPU packed-weight cache
+
+Linux x86-64 LiteRT CPU builds expose the additive
+`scyllasband_runtime_create_with_cache(options, cache_dir, &runtime)`
+entry point (or CLI `--cache-dir DIR`). NULL uses ordinary loading.
+Pass a private 0700 directory owned by the current user, or a new
+directory with an existing parent. No new SDK functions or dependencies
+are needed: the installed LiteRT consumes `weight_cache_file_path` in its
+existing `xnnpack` TOML options payload.
+
+Each immutable regular-file graph is keyed by its filesystem identity
+(device, inode, size, mtime and ctime), the loaded LiteRT library file
+identity, CPU feature sets, and graph thread count. An exact identity
+sidecar is verified, not just the lookup hash. A completion marker records
+the packed file identity after successful compilation. A missing, incomplete,
+modified or mismatched cache is not supplied to LiteRT; cache contention
+also falls back to ordinary uncached loading. Advisory per-model exclusive
+leases are retained until compiled-model destruction. The SDK can still
+decline cache creation; cache availability is best-effort and ordinary
+synthesis remains supported. Do not change the model or SDK in place while
+a runtime is using it, share cache directories between machines, or manually
+edit the packed files.
+
+This is opt-in because it trades additional disk storage for initialization
+time. The measured five-file bundle used 132,193,904 additional bytes
+(126.1 MiB). Old cache identities are retained; there is no automatic
+eviction or cleanup. Use a dedicated directory and remove it only with all
+using runtimes closed. Other accelerators/platforms are not qualified
+and reject enabling this mode. Android APK-region caching and GPU shader
+serialization are not implemented by this API.
+
+```bash
+# The parent directory must exist; the runtime creates DIR with private permissions.
+scyllasband_speak --bundle models/litert --voice scylla --text "Hello." \
+    --cache-dir /path/to/private-cache
+```
+
+The real-bundle Linux CTest `scyllasband_litert_cache` uses fresh processes,
+verifies exact waveform parity, persistent files, lock contention fallback,
+identity/completion checks and model/SDK invalidation. For paired latency
+qualification add `--pairs 6` to `tests/cache_harness.py`; it compares
+normal file loading, uncached FD loading, and populated-cache FD loading.
+
 ### Optional phoneme-timed punctuation pauses
 
 The existing request layout and synthesis functions retain their original

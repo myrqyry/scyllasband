@@ -81,14 +81,16 @@ backends are not qualified; default execution is sequential.
 #13 cooperative cancellation is implemented (417829f); #11 native file
 regions and opt-in Android APK loading are implemented and physically qualified.
 See the follow-up below and `2026-12-02-native-model-regions.md`.
-#12 cache persistence is blocked by missing exported SDK configuration
-symbols. #19 punctuation-duration floor now has a size-tagged per-request
+#12 persistent CPU packed weights are implemented and qualified on Linux
+x86-64 with the existing LiteRT 2.3.0 binary via its xnnpack opaque options.
+See `2026-12-02-native-persistent-weights.md`. Default remains off.
+GPU serialization, Android/APK caching, and bounded cache eviction remain
+unqualified. #19 punctuation-duration floor has a size-tagged per-request
 C ABI and CLI option, with real CPU LiteRT Python/native PCM parity.
 See `2026-12-02-native-punctuation-timing.md`. Inter-chain pauses remain
 dependent on #18 public multi-record planning. Next: #18 shared
 multi-record planning and inter-chain pause semantics; keep existing
-text entry points and ABI layouts intact. Revisit #12 once a supported
-cache configuration path is available.
+text entry points and ABI layouts intact.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.
@@ -115,9 +117,9 @@ the cancellation symbol; actual Android execution not yet qualified.
 Delegated kernels may not poll internally; cancellation is cooperative,
 not a guaranteed immediate interruption.
 
-Cache APIs (#12): typed CPU/GPU options declarations exist in the staged
-headers but the corresponding cache configuration symbols are absent
-from both the installed Linux 2.3.0 library and the inspected RikkaHub
-Android binaries. Do not link unexported symbols or invent opaque TOML
-keys. Need a supported SDK export/configuration path and verified cache
-creation, reuse and model/SDK invalidation before claiming persistence.
+Historical cache blocker (#12): typed CPU/GPU configuration symbols
+are absent from the installed Linux and inspected Android SDKs.
+Resolved for Linux x86-64 CPU by qualifying the existing xnnpack
+opaque options payload with the upstream-documented weight_cache_file_path
+key. See the persistent-weights report. GPU/Android cache paths remain
+separate unqualified work.

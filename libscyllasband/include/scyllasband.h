@@ -153,6 +153,12 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRu
 SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_create_with_model_regions(
     const ScyllasBandRuntimeOptions* options, const ScyllasBandModelRegion* regions,
     uint32_t region_count, ScyllasBandRuntime** out_runtime);
+/* Opt-in local persistent packed weights, qualified on Linux x86-64 LiteRT CPU.
+   NULL selects ordinary loading. cache_dir must be private, owned by the caller,
+   or a new directory with an existing parent. Do not copy caches between machines.
+   Other backends/accelerators reject non-NULL cache_dir. Not combined with regions. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_create_with_cache(
+    const ScyllasBandRuntimeOptions* options, const char* cache_dir, ScyllasBandRuntime** out_runtime);
 SCYLLASBAND_API void scyllasband_runtime_destroy(ScyllasBandRuntime* runtime);
 /* Opt-in one-target flow lookahead on qualified Linux x86-64 LiteRT CPU builds.
    Defaults off. Returns INVALID_ARGUMENT if enabling on an unsupported backend.

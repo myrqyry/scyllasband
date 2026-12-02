@@ -60,6 +60,7 @@ struct BackendOptions {
     int threads = 0;
     int accelerator = 0;  // ScyllasBandAccelerator
     std::vector<ModelRegion> model_regions;  // borrowed during backend construction
+    std::string cache_dir;  // opt-in machine-local CPU packed weights
 };
 
 class Backend {

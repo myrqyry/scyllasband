@@ -15,9 +15,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
+#include <set>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <iomanip>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -30,6 +35,7 @@
 #if defined(__linux__)
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -114,11 +120,162 @@ public:
     const uint64_t offset, size;
 };
 
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+// Local immutable file identity, including ctime: replacing or editing a model
+// (even if mtime is restored) or replacing the loaded SDK selects a new cache.
+std::string file_identity(const struct stat& st) {
+    std::ostringstream id;
+    id << st.st_dev << ':' << st.st_ino << ':' << st.st_size << ':'
+       << st.st_mtim.tv_sec << ':' << st.st_mtim.tv_nsec << ':'
+       << st.st_ctim.tv_sec << ':' << st.st_ctim.tv_nsec;
+    return id.str();
+}
+
+std::string sdk_identity() {
+    Dl_info info{};
+    struct stat st{};
+    if (!dladdr(reinterpret_cast<void*>(&LiteRtCreateEnvironment), &info) || !info.dli_fname ||
+        stat(info.dli_fname, &st) != 0 || !S_ISREG(st.st_mode))
+        return {};
+    // Cache is explicitly local to this machine/SDK; include CPU features.
+    std::ifstream cpu("/proc/cpuinfo");
+    std::string line, features;
+    std::set<std::string> cpu_types;
+    while (std::getline(cpu, line)) {
+        if (line.empty()) {
+            if (!features.empty()) cpu_types.insert(std::move(features));
+            features.clear();
+        } else if (line.rfind("vendor_id", 0) == 0 || line.rfind("cpu family", 0) == 0 ||
+            line.rfind("model", 0) == 0 || line.rfind("stepping", 0) == 0 ||
+            line.rfind("flags", 0) == 0) features += line + "\n";
+    }
+    if (!features.empty()) cpu_types.insert(std::move(features));
+    if (cpu_types.empty()) return {};
+    std::string identity = "scylla-xnnpack-v2:linux-x86_64:" + file_identity(st) + "\n";
+    for (const auto& type : cpu_types) identity += type + "\n";
+    return identity;
+}
+
+std::string private_cache_root(const std::string& path) {
+    const auto root = std::filesystem::absolute(path).lexically_normal().string();
+    struct stat st{};
+    if (mkdir(root.c_str(), 0700) != 0 && errno != EEXIST)
+        throw std::invalid_argument("Cannot create cache directory: " + root);
+    if (lstat(root.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & 0077))
+        throw std::invalid_argument("Cache directory must be private (0700), owned and not a symlink");
+    return root;
+}
+
+// An advisory exclusive lease prevents simultaneous writers/readers while
+// compiled models retain mapped weights. Contention falls back to uncached.
+// The hash is only a lookup key; the exact identity sidecar is checked.
+class CacheLease {
+public:
+    CacheLease(const std::string& root, const std::string& sdk, const std::string& model, int threads) {
+        if (root.empty() || sdk.empty()) return;
+        model_fd = open(model.c_str(), O_RDONLY | O_CLOEXEC);
+        struct stat st{};
+        if (model_fd < 0 || fstat(model_fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return;
+        model_size = static_cast<std::size_t>(st.st_size);
+        const std::string identity = sdk + "threads=" + std::to_string(threads) + "\nmodel=" + file_identity(st) + "\n";
+        std::ostringstream key;
+        key << std::hex << std::hash<std::string>{}(identity);
+        const std::string base = root + "/weights-" + key.str();
+        lock_fd = open((base + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0) return;
+        const auto metadata = base + ".identity";
+        const auto weights = base + ".bin";
+        const auto ready = base + ".ready";
+        struct stat meta{}, cached{}, marker{};
+        const bool meta_exists = lstat(metadata.c_str(), &meta) == 0;
+        const bool weights_exist = lstat(weights.c_str(), &cached) == 0;
+        auto safe_file = [](const struct stat& s) {
+            return S_ISREG(s.st_mode) && s.st_uid == geteuid() && s.st_nlink == 1;
+        };
+        const bool ready_exists = lstat(ready.c_str(), &marker) == 0;
+        if (ready_exists && !safe_file(marker)) return;
+        if (weights_exist) {
+            if (!safe_file(cached) || !meta_exists || !ready_exists) return;
+            // Only files published by a successful compile can be consumed.
+            // Check identity, including ctime, so interrupted writes or local edits
+            // do not leave a valid-looking but stale packed-weight file.
+            const auto expected = file_identity(cached);
+            if (marker.st_size != static_cast<off_t>(expected.size())) return;
+            std::ifstream input(ready, std::ios::binary);
+            if (std::string((std::istreambuf_iterator<char>(input)), {}) != expected) return;
+        }
+        if (meta_exists) {
+            if (!safe_file(meta) || meta.st_size != static_cast<off_t>(identity.size())) return;
+            std::ifstream input(metadata, std::ios::binary);
+            std::string stored((std::istreambuf_iterator<char>(input)), {});
+            if (stored != identity) return;
+        } else {
+            if (weights_exist) return;
+            // Private directory + exclusive lease; publish identity before SDK creates weights.
+            std::ofstream output(metadata, std::ios::binary | std::ios::trunc);
+            output << identity;
+            output.close();
+            if (!output) return;
+        }
+        path = weights;
+        ready_ = ready;
+    }
+
+    // LiteRT finishes packing during successful compiled-model creation.
+    // The compiled model and the lease remain alive until runtime destruction.
+    // A partial or missing marker is always a cache miss.
+    void publish() const {
+        if (path.empty()) return;
+        struct stat st{};
+        if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) ||
+            st.st_uid != geteuid() || st.st_nlink != 1 || st.st_size <= 0) return;
+        const auto expected = file_identity(st);
+        std::ifstream previous(ready_, std::ios::binary);
+        if (std::string((std::istreambuf_iterator<char>(previous)), {}) == expected) return;
+        previous.close();
+        std::ofstream output(ready_, std::ios::binary | std::ios::trunc);
+        output << expected;
+    }
+
+    ~CacheLease() {
+        if (lock_fd >= 0) close(lock_fd);
+        if (model_fd >= 0) close(model_fd);
+    }
+    CacheLease(const CacheLease&) = delete;
+    CacheLease& operator=(const CacheLease&) = delete;
+    int model_fd = -1;
+    std::size_t model_size = 0;
+    std::string path;
+private:
+    int lock_fd = -1;
+    std::string ready_;
+};
+
+// Encode a TOML basic string, not arbitrary caller-supplied TOML.
+std::string toml_string(const std::string& value) {
+    std::string out = "\"";
+    for (unsigned char c : value) {
+        if (c == '\\' || c == '"') { out += '\\'; out += static_cast<char>(c); }
+        else if (c < 0x20 || c == 0x7f) {
+            constexpr char hex[] = "0123456789abcdef";
+            out += "\\u00"; out += hex[c >> 4]; out += hex[c & 15];
+        } else out += static_cast<char>(c);
+    }
+    return out + "\"";
+}
+#endif
+
 class Model {
 public:
     Model(LiteRtEnvironment env, const std::string& path, int threads, int accelerator,
-          std::function<bool()> cancel_check, const OwnedRegion* region)
+          std::function<bool()> cancel_check, const OwnedRegion* region,
+          const std::string& cache_root, const std::string& cache_sdk)
         : env_(env), cancel_check_(std::move(cancel_check)) {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+        if (!region && !cache_root.empty() && accelerator == SCYLLASBAND_ACCELERATOR_CPU)
+            cache_ = std::make_unique<CacheLease>(cache_root, cache_sdk, path, threads);
+#endif
 #if defined(__linux__)
         if (region) {
             check(LiteRtCreateModelFromFd(env, region->fd, static_cast<std::size_t>(region->offset),
@@ -126,11 +283,29 @@ public:
         } else
 #endif
         {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+            if (cache_ && !cache_->path.empty()) {
+                check(LiteRtCreateModelFromFd(env, cache_->model_fd, 0, cache_->model_size, &model_), "loading " + path);
+            } else
+#endif
             check(LiteRtCreateModelFromFile(env, path.c_str(), &model_), "loading " + path);
         }
         LiteRtHwAcceleratorSet hardware = kLiteRtHwAcceleratorCpu;
         if (accelerator == SCYLLASBAND_ACCELERATOR_GPU || accelerator == SCYLLASBAND_ACCELERATOR_AUTO) hardware = kLiteRtHwAcceleratorGpu | kLiteRtHwAcceleratorCpu;
-        LiteRtStatus status = compile(hardware, threads);
+        std::string cache_path;
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+        if (cache_) cache_path = cache_->path;
+#endif
+        LiteRtStatus status = compile(hardware, threads, cache_path);
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+        if (status == kLiteRtStatusOk && cache_ && !cache_path.empty()) cache_->publish();
+#endif
+        if (status != kLiteRtStatusOk && !cache_path.empty()) {
+            // A failed cache must never prevent normal synthesis. Leave the
+            // suspect file alone; users can discard their private cache directory.
+            if (compiled_) { LiteRtDestroyCompiledModel(compiled_); compiled_ = nullptr; }
+            status = compile(hardware, threads);
+        }
         if (status != kLiteRtStatusOk && accelerator == SCYLLASBAND_ACCELERATOR_AUTO) status = compile(kLiteRtHwAcceleratorCpu, threads);
         if (status != kLiteRtStatusOk) {
             LiteRtDestroyModel(model_);
@@ -221,13 +396,16 @@ private:
         return true;
     }
 
-    LiteRtStatus compile(LiteRtHwAcceleratorSet hardware, int threads) {
+    LiteRtStatus compile(LiteRtHwAcceleratorSet hardware, int threads, const std::string& cache_path = {}) {
         LiteRtOptions options = nullptr;
         check(LiteRtCreateOptions(&options), "creating options");
         LiteRtStatus status = LiteRtSetOptionsHardwareAccelerators(options, hardware);
         if (status == kLiteRtStatusOk && threads > 0) {
             // CPU accelerator options are a TOML payload under the "xnnpack" identifier.
             std::string toml = "num_threads = " + std::to_string(threads) + "\n";
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+            if (!cache_path.empty()) toml += "weight_cache_file_path = " + toml_string(cache_path) + "\n";
+#endif
             char* payload = new char[toml.size() + 1];
             std::memcpy(payload, toml.c_str(), toml.size() + 1);
             LiteRtOpaqueOptions cpu = nullptr;
@@ -251,6 +429,9 @@ private:
     LiteRtModel model_ = nullptr;
     LiteRtCompiledModel compiled_ = nullptr;
     std::map<std::string, Signature> signatures_;
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+    std::unique_ptr<CacheLease> cache_;
+#endif
 };
 
 class LiteRtGraph final : public Graph {
@@ -344,6 +525,12 @@ private:
 class LiteRtBackend final : public Backend {
 public:
     explicit LiteRtBackend(BackendOptions options) : options_(std::move(options)) {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+        if (!options_.cache_dir.empty()) {
+            options_.cache_dir = private_cache_root(options_.cache_dir);
+            cache_sdk_ = sdk_identity();
+        }
+#endif
         for (const auto& region : options_.model_regions) {
             if (regions_.count(region.path)) throw std::invalid_argument("Duplicate model region: " + region.path);
             regions_.emplace(region.path, std::make_unique<OwnedRegion>(region));
@@ -402,7 +589,7 @@ public:
         const auto region = regions_.find(rel);
         std::shared_ptr<Model>& model = models_[path];
         if (!model) model = std::make_shared<Model>(env_, path, threads(), options_.accelerator, cancel_check_,
-                                                     region == regions_.end() ? nullptr : region->second.get());
+                                                     region == regions_.end() ? nullptr : region->second.get(), options_.cache_dir, cache_sdk_);
         std::string signature = artifact.get("signature").str("serving_default");
         try {
             return std::make_unique<LiteRtGraph>(model, signature, spec, options_.accelerator == SCYLLASBAND_ACCELERATOR_CPU);
@@ -420,7 +607,7 @@ private:
 
     BackendOptions options_;
     std::function<bool()> cancel_check_;
-    std::string library_dir_;
+    std::string library_dir_, cache_sdk_;
     LiteRtEnvironment env_ = nullptr;
     std::map<std::string, std::unique_ptr<OwnedRegion>> regions_;
     std::map<std::string, std::shared_ptr<Model>> models_;

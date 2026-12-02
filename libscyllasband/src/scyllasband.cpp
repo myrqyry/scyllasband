@@ -193,9 +193,9 @@ ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* op
     return scyllasband_runtime_create_with_model_regions(options, nullptr, 0, out_runtime);
 }
 
-ScyllasBandStatus scyllasband_runtime_create_with_model_regions(const ScyllasBandRuntimeOptions* options,
-                                                              const ScyllasBandModelRegion* regions, uint32_t region_count,
-                                                              ScyllasBandRuntime** out_runtime) {
+static ScyllasBandStatus create_runtime(const ScyllasBandRuntimeOptions* options,
+                                       const ScyllasBandModelRegion* regions, uint32_t region_count,
+                                       const char* cache_dir, ScyllasBandRuntime** out_runtime) {
     return guarded([&] {
         require(out_runtime != nullptr, "out_runtime is required");
         *out_runtime = nullptr;
@@ -206,6 +206,15 @@ ScyllasBandStatus scyllasband_runtime_create_with_model_regions(const ScyllasBan
         require(region_count == 0, "model regions require Linux/Android LiteRT");
 #endif
         BackendOptions backend{options->bundle_dir, options->threads, static_cast<int>(options->accelerator)};
+        if (cache_dir) {
+#if defined(SCYLLASBAND_WITH_LITERT) && defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+            require(options->accelerator == SCYLLASBAND_ACCELERATOR_CPU && region_count == 0 && cache_dir[0],
+                    "cache requires Linux x86-64 LiteRT CPU file models and a nonempty directory");
+            backend.cache_dir = cache_dir;
+#else
+            require(false, "persistent cache requires Linux x86-64 LiteRT CPU");
+#endif
+        }
         backend.model_regions.reserve(region_count);
         for (uint32_t i = 0; i < region_count; ++i) {
             require(regions[i].artifact_path != nullptr, "model region artifact_path is required");
@@ -232,6 +241,17 @@ ScyllasBandStatus scyllasband_runtime_create_with_model_regions(const ScyllasBan
         runtime->voices_json = info.dump();
         *out_runtime = runtime.release();
     });
+}
+
+ScyllasBandStatus scyllasband_runtime_create_with_model_regions(const ScyllasBandRuntimeOptions* options,
+                                                              const ScyllasBandModelRegion* regions, uint32_t region_count,
+                                                              ScyllasBandRuntime** out_runtime) {
+    return create_runtime(options, regions, region_count, nullptr, out_runtime);
+}
+
+ScyllasBandStatus scyllasband_runtime_create_with_cache(const ScyllasBandRuntimeOptions* options, const char* cache_dir,
+                                                        ScyllasBandRuntime** out_runtime) {
+    return create_runtime(options, nullptr, 0, cache_dir, out_runtime);
 }
 
 void scyllasband_runtime_destroy(ScyllasBandRuntime* runtime) { delete runtime; }
