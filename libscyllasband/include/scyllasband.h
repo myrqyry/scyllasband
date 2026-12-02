@@ -105,6 +105,17 @@ typedef struct {
     double punctuation_pause_ms;  /* finite 0..500, relative to a 260 ms statement floor at speed 1 */
 } ScyllasBandTiming;
 
+/* Optional append-only timing extension. Use timing_v2_init, then pass
+   &timing.base to the existing timed/record/group synthesis entry points.
+   Alignment 1 adds sample-exact model phone/word intervals and VRM vowel
+   events to AUDIO metadata. 0 preserves legacy metadata. reserved2 = 0.
+   No audio or event layout changes. */
+typedef struct {
+    ScyllasBandTiming base;
+    uint32_t alignment;
+    uint32_t reserved2;
+} ScyllasBandTimingV2;
+
 /* A text record with its own speaker, locale and delivery. Strings borrowed
    for the duration of the call. Voice is required; language/delivery optional. */
 typedef struct {
@@ -115,6 +126,7 @@ typedef struct {
 } ScyllasBandRecord;
 
 SCYLLASBAND_API void scyllasband_timing_init(ScyllasBandTiming* timing);
+SCYLLASBAND_API void scyllasband_timing_v2_init(ScyllasBandTimingV2* timing);
 
 typedef struct {
     float* samples;

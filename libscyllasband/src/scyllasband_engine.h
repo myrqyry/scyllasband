@@ -80,6 +80,7 @@ public:
     const Json& manifest() const { return manifest_; }
     const std::vector<Voice>& voices() const { return voices_; }
     int sample_rate() const { return sample_rate_; }
+    int latent_hop() const { return latent_hop_; }
     int latent_dim() const { return latent_dim_; }
     int prefix_frames() const { return prefix_frames_; }
     int decode_context() const { return decode_context_; }
@@ -197,6 +198,7 @@ struct SynthesisOptions {
     double punctuation_pause_ms = 0.0;
     double inter_chain_pause_ms = 0.0;
     bool sample_offsets = false;
+    bool alignment = false;
 };
 
 Plan plan_text(Engine& engine, const SynthesisOptions& options);

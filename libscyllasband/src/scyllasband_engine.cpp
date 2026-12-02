@@ -672,6 +672,84 @@ int64_t total_frames(const std::vector<int>& durations) {
     return frames;
 }
 
+// Alignment words carry G2P positions and optional source labels. Never
+// assign a text label by proportional interpolation when the counts differ.
+struct AlignmentWord {
+    std::size_t phone_start;
+    int record_index;
+    std::string sentence_id;
+    std::optional<std::string> text;
+};
+
+int vrm_code(const std::string& phone) {
+    // Match the existing Python VRM-1 vowel layer (not a full facial rig).
+    const auto value = unicode::decode(phone);
+    if (value.size() == 1) {
+        const char32_t c = value.front();
+        if (std::u32string_view(U"aæɐɑɒʌ").find(c) != std::u32string_view::npos) return 1;
+        if (std::u32string_view(U"ɪɛəɚɜᵻ").find(c) != std::u32string_view::npos) return 2;
+        if (std::u32string_view(U"uʊɯ").find(c) != std::u32string_view::npos) return 3;
+        if (std::u32string_view(U"ieyøœ").find(c) != std::u32string_view::npos) return 4;
+        if (std::u32string_view(U"oɔ").find(c) != std::u32string_view::npos) return 5;
+        if (std::u32string_view(U"bcdfhjklmnprstvwxyzçðŋɗɟɡɣɲɹɾʁʃʎʐʒʔʝβθ124567ˈˌː̩̪̃ʲ").find(c) != std::u32string_view::npos) return 0;
+    }
+    if (phone == "<sil>" || phone == "<pad>" || phone == "<unk>" || phone == "<ellipsis>" ||
+        phone.rfind("<pause_", 0) == 0 || phone.rfind("<end_", 0) == 0) return 0;
+    return -1;
+}
+
+Json build_alignment(const std::vector<std::string>& phones, const std::vector<int>& durations,
+                     const std::vector<AlignmentWord>& words, int hop, int64_t start, int64_t pause, int64_t end) {
+    if (phones.size() != durations.size() || hop <= 0 || pause < 0 || end < start || pause > end - start)
+        throw std::logic_error("Invalid alignment timing");
+    std::vector<int64_t> offsets{start + pause};
+    Json::Array phone_intervals, word_intervals, visemes;
+    int last_code = -1;
+    bool supported = true;
+    auto emit_viseme = [&](int64_t to, int code) {
+        if (code < 0) { supported = false; return; }
+        if (last_code == code) visemes.back() = Json(Json::Array{Json(to), Json(code)});
+        else visemes.emplace_back(Json::Array{Json(to), Json(code)});
+        last_code = code;
+    };
+    if (pause) emit_viseme(start + pause, 0);
+    for (std::size_t i = 0; i < phones.size(); ++i) {
+        const auto from = offsets.back();
+        if (durations[i] < 0 || static_cast<int64_t>(durations[i]) > (end - from) / hop)
+            throw std::logic_error("Phone durations exceed decoded audio");
+        const auto to = from + static_cast<int64_t>(durations[i]) * hop;
+        offsets.push_back(to);
+        phone_intervals.emplace_back(Json::Array{Json(from), Json(to)});
+        const int code = vrm_code(phones[i]);
+        if (code < 0 || (is_non_acoustic_modifier(phones[i]) && durations[i] != 0)) supported = false;
+        if (to > from) emit_viseme(to, code);
+    }
+    if (offsets.back() != end) throw std::logic_error("Phone durations do not cover decoded audio");
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const auto first = words[i].phone_start;
+        auto last = i + 1 < words.size() ? words[i + 1].phone_start : phones.size();
+        if (first >= last || last > phones.size()) throw std::logic_error("Invalid G2P word positions");
+        while (last > first && (phones[last - 1] == kSilencePhone || is_punctuation_phone(phones[last - 1]))) --last;
+        if (last == first) continue;
+        Json word{Json::Object{}};
+        word.set("phone_start", Json(first));
+        word.set("phone_end", Json(last));
+        word.set("sample_start", Json(offsets[first]));
+        word.set("sample_end", Json(offsets[last]));
+        word.set("record_index", Json(words[i].record_index));
+        word.set("sentence_id", Json(words[i].sentence_id));
+        word.set("text", words[i].text ? Json(*words[i].text) : Json());
+        word_intervals.push_back(std::move(word));
+    }
+    Json result{Json::Object{}};
+    result.set("version", Json(1));
+    result.set("hop", Json(hop));
+    result.set("phones", Json(std::move(phone_intervals)));
+    result.set("words", Json(std::move(word_intervals)));
+    result.set("vrm1", supported ? Json(std::move(visemes)) : Json());
+    return result;
+}
+
 // One plan sentence in its chain's phone stream.
 struct Piece {
     const PlanChunk* chunk;
@@ -724,7 +802,7 @@ public:
     }
 
     // A plan chunk describing the target: its sentences' ids and text (part of a sentence gets `id.n`).
-    PlanChunk target_chunk(std::size_t start, std::size_t end) {
+    PlanChunk target_chunk(std::size_t start, std::size_t end, std::vector<AlignmentWord>* alignment = nullptr) {
         std::vector<std::string> labels, texts;
         const Piece* last = nullptr;
         for (Piece& piece : pieces_) {
@@ -733,6 +811,15 @@ public:
             std::vector<std::size_t> inside;
             for (std::size_t i = 0; i < piece.word_phones.size(); ++i) {
                 if (start < piece.word_phones[i] && piece.word_phones[i] < end) inside.push_back(i);
+            }
+            if (alignment) {
+                const auto words = unicode::split_whitespace(unicode::decode(piece.chunk->text));
+                for (const auto i : inside) {
+                    std::optional<std::string> label;
+                    if (words.size() == piece.word_phones.size()) label = unicode::encode(words[i]);
+                    alignment->push_back({piece.word_phones[i] - start, piece.chunk->record_index,
+                                          piece.chunk->chunk_id, std::move(label)});
+                }
             }
             if (inside.size() == piece.word_phones.size()) {
                 labels.push_back(piece.chunk->chunk_id);
@@ -997,6 +1084,8 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             std::vector<float> left;
             int64_t left_frames;
             std::size_t end;
+            std::vector<AlignmentWord> words;
+            std::vector<std::string> phones;
         };
         // Exactly one speculative flow task. Its destructor stops only this request,
         // then joins before the chain, tail, noise generator or engine can go away.
@@ -1014,7 +1103,8 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
         auto prepare = [&](bool first, bool notify) -> Prepared {
             if (pipeline) engine.check_cancelled();
             Target target = next_target(engine, stream, start, first, delivery, options.speed, options.punctuation_pause_ms);
-            const PlanChunk chunk = stream.target_chunk(start, target.end);
+            std::vector<AlignmentWord> words;
+            const PlanChunk chunk = stream.target_chunk(start, target.end, options.alignment ? &words : nullptr);
             const std::optional<uint64_t> seed = options.seed ? std::optional<uint64_t>(*options.seed + static_cast<uint64_t>(chunk.index)) : std::nullopt;
             if (notify) send(StreamEvent{StreamEvent::kChunkStarted, &chunk, 0, nullptr, chunk.to_json()});
 
@@ -1035,7 +1125,8 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
                                              : result.latents[d * static_cast<std::size_t>(result.frames) + static_cast<std::size_t>(source - tail_frames)];
                 }
             }
-            Prepared prepared{chunk, seed, std::move(result), std::move(tail), tail_frames, target.end};
+            Prepared prepared{chunk, seed, std::move(result), std::move(tail), tail_frames, target.end,
+                              std::move(words), options.alignment ? std::move(target.sentence.phones) : std::vector<std::string>{}};
             tail = std::move(next_tail);
             tail_frames = kept;
             start = target.end;
@@ -1075,6 +1166,9 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
                 metadata.set("speech_sample_start", Json(sample_offset + pause));
                 metadata.set("sample_end", Json(sample_offset + static_cast<int64_t>(audio.size())));
             }
+            if (options.alignment) metadata.set("alignment",
+                build_alignment(current.phones, result.durations, current.words, engine.latent_hop(),
+                                sample_offset, pause, sample_offset + static_cast<int64_t>(audio.size())));
             sample_offset += static_cast<int64_t>(audio.size());
             chunk_metadata.push(metadata);
             send(StreamEvent{StreamEvent::kAudio, &chunk, 0, &audio, metadata});

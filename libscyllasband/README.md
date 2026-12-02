@@ -280,6 +280,73 @@ CPU LiteRT test `scyllasband_records_parity` compares plans, audio and
 streaming with the Python runtime using identical noise, and checks
 native seeded lookahead separately.
 
+### Optional sample-indexed speech alignment
+
+Use the append-only `ScyllasBandTimingV2` extension for single-text,
+structured-record or group-speak synthesis:
+
+```c
+ScyllasBandTimingV2 timing;
+scyllasband_timing_v2_init(&timing);
+timing.alignment = 1;
+timing.base.punctuation_pause_ms = 260;
+/* Pass &timing.base to the existing timed synthesis entry points. */
+```
+
+The original timing initializer still writes exactly its original v1
+prefix. Alignment defaults off. It does not change the model, solver,
+duration prediction, noise or PCM. With alignment enabled, each AUDIO
+event and corresponding one-shot metadata chunk contain absolute sample
+offsets and an `alignment` object:
+
+- `version`: 1; `hop`: samples per model duration frame.
+- `phones`: pairs [inclusive sample start, exclusive sample end] in
+  exactly the order of the existing phones and durations arrays.
+  Zero-duration modifiers/control symbols retain zero-length intervals.
+- `words`: actual G2P word spans with target-local phone_start/phone_end,
+  absolute sample_start/sample_end, record_index, original sentence_id
+  and nullable normalized text. End excludes trailing punctuation and
+  silence. Labels are associated by order only when normalized
+  whitespace-word count and G2P word count agree; they are not forced
+  acoustic alignment. On mismatch text is null, never interpolated.
+- `vrm1`: merged [exclusive absolute sample end, code] intervals for the
+  VRM vowel layer (0 neutral, 1 aa, 2 ih, 3 ou, 4 ee, 5 oh). Begins
+  at sample_start, including inserted chain silence. Codes use the
+  existing Python mapping; unlike the frame-only HTTP header, acoustic
+  Vietnamese tone tokens can retain their duration as neutral intervals.
+  An unsupported phone mapping yields null for that track, not fabricated
+  visemes. This is not an anatomically accurate consonant rig.
+- The DONE event and one-shot summary contain sample_count. Sample rate
+  comes from the audio/event or rendered WAV.
+
+Audio events carry their alignment together with the exact PCM, not a
+separate event that could race ahead of the corresponding samples.
+Lookahead, cancellation and the caller-thread callback contract are
+unchanged. The older Python VRM HTTP header and clients are unchanged.
+
+```bash
+scyllasband_speak --bundle models/litert --group \
+    --text "[scylla] Hello world. [ink] Are you ready?" \
+    --pause-ms 100.1 --alignment --output dialogue.wav --metadata dialogue.json
+
+# No model invocation: export validated alignment from the same rendered WAV.
+python -m scyllasband.alignment_export --metadata dialogue.json --wav dialogue.wav \
+    --format srt --level sentence --output dialogue.srt
+python -m scyllasband.alignment_export --metadata dialogue.json --wav dialogue.wav \
+    --format vtt --level word --output dialogue.vtt
+python -m scyllasband.alignment_export --metadata dialogue.json --wav dialogue.wav \
+    --format audacity --level phone --output phones.txt
+```
+
+The offline exporter checks the complete PCM timeline, durations and
+word positions, rejects inconsistent metadata, and checks the WAV's
+mono sample count if supplied (or requires an explicit --sample-rate).
+That check cannot prove two same-length files contain the same audio.
+It rounds each absolute boundary independently to subtitle milliseconds
+or nine decimal seconds for Audacity. Sentence/word text export refuses
+unlabelled words; phone export remains available. Zero-length controls
+remain in JSON but are omitted from label/caption files.
+
 ### Optional streaming pipeline
 
 On Linux x86-64 with the LiteRT CPU backend, call

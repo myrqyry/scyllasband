@@ -104,6 +104,17 @@ void apply_timing(SynthesisOptions& options, const ScyllasBandTiming* timing) {
     require(std::isfinite(timing->punctuation_pause_ms) && timing->punctuation_pause_ms >= 0 &&
             timing->punctuation_pause_ms <= 500, "punctuation_pause_ms must be finite and within 0–500");
     options.punctuation_pause_ms = timing->punctuation_pause_ms;
+    if (timing->struct_size >= sizeof(ScyllasBandTimingV2)) {
+        // The v1 initializer continues to write only the original prefix.
+        // Read the appended bytes only when the caller declares that size.
+        uint32_t alignment = 0, reserved = 0;
+        const auto* bytes = reinterpret_cast<const unsigned char*>(timing);
+        std::memcpy(&alignment, bytes + offsetof(ScyllasBandTimingV2, alignment), sizeof(alignment));
+        std::memcpy(&reserved, bytes + offsetof(ScyllasBandTimingV2, reserved2), sizeof(reserved));
+        require(alignment <= 1 && reserved == 0, "Invalid timing alignment extension");
+        options.alignment = alignment != 0;
+        options.sample_offsets = options.alignment;
+    }
 }
 
 std::vector<SpeechRecord> records_from(const ScyllasBandRecord* records, uint32_t count) {
@@ -321,6 +332,10 @@ ScyllasBandStatus scyllasband_plan_json(ScyllasBandRuntime* runtime, const Scyll
 
 void scyllasband_timing_init(ScyllasBandTiming* timing) {
     if (timing) *timing = ScyllasBandTiming{sizeof(ScyllasBandTiming), 0, 0.0};
+}
+
+void scyllasband_timing_v2_init(ScyllasBandTimingV2* timing) {
+    if (timing) *timing = ScyllasBandTimingV2{{sizeof(ScyllasBandTimingV2), 0, 0.0}, 0, 0};
 }
 
 ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request, ScyllasBandAudio* out_audio) {

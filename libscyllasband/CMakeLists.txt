@@ -199,6 +199,11 @@ if(SCYLLASBAND_BUILD_TESTS)
                     ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
             endif()
             if(SCYLLASBAND_BACKEND STREQUAL "litert")
+                add_test(NAME scyllasband_alignment
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/alignment_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_alignment PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
                 add_test(NAME scyllasband_records_parity
                          COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/records_harness.py"
                                  --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")

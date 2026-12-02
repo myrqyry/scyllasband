@@ -19,7 +19,7 @@ const char* kUsage =
     "  [--group] [--pause-ms 0..60000] (group: voice can be provided by inline tags)\n"
     "  [--language CODE] [--delivery SPEC] [--speed 1.0] [--steps N] [--sampler heun|euler] [--seed N]\n"
     "  [--temperature 1.0] [--threads N] [--accelerator cpu|gpu|auto|ane] [--no-normalize] [--metadata OUT.json]\n"
-    "  [--punctuation-pause-ms 0..500] [--cache-dir DIR] [--plan-only] [--stream] [--warmup] [--pipeline] [--timings N]\n"
+    "  [--punctuation-pause-ms 0..500] [--alignment] [--cache-dir DIR] [--plan-only] [--stream] [--warmup] [--pipeline] [--timings N]\n"
     "  --timings N: speak the text N times in this process and print load, warm-up and per-request first-audio and total\n"
     "  times as JSON (the first request includes opening its graphs; later ones show a warm runtime)\n";
 
@@ -61,8 +61,9 @@ int main(int argc, char** argv) {
     std::string bundle, text, output, metadata_path, sampler, cache_dir, accelerator = "cpu";
     ScyllasBandRequest request;
     scyllasband_request_init(&request);
-    ScyllasBandTiming speech_timing;
-    scyllasband_timing_init(&speech_timing);
+    ScyllasBandTimingV2 extended_timing;
+    scyllasband_timing_v2_init(&extended_timing);
+    auto& speech_timing = extended_timing.base;
     std::string voice, language, delivery;
     bool plan_only = false, stream = false, warm = false, pipeline = false, group = false;
     double chain_pause = 0;
@@ -92,6 +93,7 @@ int main(int argc, char** argv) {
         else if (arg == "--seed") request.seed = std::stoull(value()), request.has_seed = 1;
         else if (arg == "--temperature") request.temperature = std::stof(value());
         else if (arg == "--punctuation-pause-ms") speech_timing.punctuation_pause_ms = std::stod(value());
+        else if (arg == "--alignment") extended_timing.alignment = 1;
         else if (arg == "--threads") threads = std::stoi(value());
         else if (arg == "--accelerator") accelerator = value();
         else if (arg == "--no-normalize") request.normalize_text = 0;

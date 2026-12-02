@@ -90,9 +90,15 @@ C ABI and CLI option, with real CPU LiteRT Python/native PCM parity.
 See `2026-12-02-native-punctuation-timing.md`. #18 public multi-record
 and tagged group-speak planning, plus the remaining #19 inter-chain
 timing control, are implemented in the additive native ABI and CLI.
-See `2026-12-02-native-dialogue.md`. Next: #33/35 frame-derived alignment
-and streaming timing events, building on the absolute sample offsets;
-do not conflate sample offsets with completed word/phone alignment.
+See `2026-12-02-native-dialogue.md`. #33/35 native model-duration
+phone/G2P-word alignment, synchronized audio-event metadata, and
+offline SRT/VTT/Audacity exports are implemented. #34 includes the
+VRM-1 vowel profile, with sample-indexed Vietnamese tone support.
+See `2026-12-02-native-alignment.md`. Remaining #34 profiles:
+OVR/ARKit/Live2D, with explicitly qualified mapping rather than
+claiming anatomically exact articulation. Native mobile wrappers
+still need the opt-in controls. Next: extend the animation profiles
+or expose the verified native API through the mobile wrappers.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.
