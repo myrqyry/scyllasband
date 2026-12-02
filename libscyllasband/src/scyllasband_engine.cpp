@@ -181,9 +181,17 @@ void Engine::validate() const {
     if (buckets.size() == 0) throw std::invalid_argument("Bundle declares no latent-frame buckets");
     std::vector<std::pair<std::string, const std::vector<std::string>*>> expected = {
         {"g2p", nullptr}, {"duration_predictor", &kDurationInputs}, {"vector_context_encoder", &kContextInputs}};
+    std::vector<std::string> flow_inputs;
+    std::copy_if(kVectorInputs.begin(), kVectorInputs.end(), std::back_inserter(flow_inputs),
+                 [](const std::string& input) { return input != "time"; });
     for (const Json& b : buckets.elements()) {
         expected.emplace_back(b.get("vector_estimator").str(), &kVectorInputs);
         expected.emplace_back(b.get("vocoder").str(), &kVocoderInputs);
+        const std::string flow = b.get("vector_flow").str();
+        if (!flow.empty()) expected.emplace_back(flow, &flow_inputs);
+    }
+    for (const Json& b : controls.get("g2p_buckets").elements()) {
+        expected.emplace_back(b.get("component").str(), nullptr);
     }
     const Json& components = manifest_.get("components");
     const std::string backend = backend_->name();

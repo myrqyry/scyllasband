@@ -307,6 +307,61 @@ void targets_suite(const Json& fixture) {
     const Json& streams = fixture.get("streams");
     const FakeBundle bundle(streams.get("bundle"));
     const Json& tokenizer = streams.get("bundle").get("assets/g2p/tokenizer.json");
+    // The optional fused-flow and narrow G2P graphs are still part of the bundle contract.
+    {
+        Json files = streams.get("bundle");
+        Json manifest = files.get("manifest.json");
+        Json controls = manifest.get("controls");
+        Json target_buckets = controls.get("target_buckets");
+        Json buckets = target_buckets.get("buckets");
+        buckets.elements().front().set("vector_flow", Json("vector_flow_8"));
+        target_buckets.set("buckets", buckets);
+        controls.set("target_buckets", target_buckets);
+        controls.set("g2p_buckets", Json::Array{Json::Object{{"text_tokens", Json(16)}, {"component", Json("g2p_16")}}});
+        manifest.set("controls", controls);
+        Json components = manifest.get("components");
+        Json flow = components.get("vector_estimator_8");
+        Json::Array flow_inputs;
+        for (const Json& input : flow.get("inputs").elements()) {
+            if (input.str() != "time") flow_inputs.push_back(input);
+        }
+        flow.set("inputs", flow_inputs);
+        components.set("vector_flow_8", flow);
+        components.set("g2p_16", components.get("g2p"));
+        manifest.set("components", components);
+        auto validate = [&](const Json& candidate) {
+            Json changed = files;
+            changed.set("manifest.json", candidate);
+            FakeBundle optional_bundle(changed);
+            BackendOptions backend;
+            backend.bundle_dir = optional_bundle.dir.string();
+            Engine engine(backend, std::make_unique<FakeBackend>(1.0f, tokenizer));
+        };
+        validate(manifest);  // valid optional specs and existing artifacts remain accepted
+        for (const std::string component : {"vector_flow_8", "g2p_16"}) {
+            for (const std::string problem : {"missing", "wrong inputs", "missing artifact"}) {
+                Json broken = manifest;
+                Json bad_components = components;
+                Json spec = components.get(component);
+                if (problem == "missing") {
+                    spec = Json();
+                } else if (problem == "wrong inputs") {
+                    spec.set("inputs", Json::Array{Json("unexpected")});
+                } else {
+                    spec.set("artifacts", Json::Object{{"onnx", Json::Object{{"path", Json("missing.onnx")}}}});
+                }
+                bad_components.set(component, spec);
+                broken.set("components", bad_components);
+                try {
+                    validate(broken);
+                    expect(false, component + " accepted with " + problem);
+                } catch (const std::invalid_argument& error) {
+                    expect(std::string(error.what()).find(component) != std::string::npos,
+                           component + " validation identifies " + problem);
+                }
+            }
+        }
+    }
     // Regression: an empty plan must be an invalid argument, not an out-of-range
     // lookup later in the C ABI's plan callback.
     {
