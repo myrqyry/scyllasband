@@ -633,3 +633,22 @@ Use `python -m scyllasband benchmark ... --native-library PATH
 --prepare-graphs g2p,duration_predictor,vector_context_encoder,vector_estimator_128,vocoder_128
 --profile` (one command) to measure preparation separately from first
 audio. See the varied-text engineering baseline for the startup tradeoff.
+
+### Experimental additional speaker identities
+
+The offline Python module `scyllasband.voice_blend` can expand the
+exact audited v2-20261020 14-voice LiteRT export into a separate model
+bundle. It interpolates actual speaker/locale conditioning tables and
+per-row quantized speaker embeddings in all three conditioned graphs.
+It retains original speaker IDs and rejects other source revisions.
+This is an experiment in synthetic identity design, not voice cloning
+or a new runtime control; subjective quality still requires listening.
+
+```bash
+python -m scyllasband.voice_blend --bundle /path/to/14-voice-v2/litert \
+  --output /new/voice-design/litert --blend silk:scylla:gwen:0.5
+```
+
+The output directory must not exist. Use the output bundle explicitly;
+the source is not modified. See
+[engineering qualification](../docs/engineering/2026-12-02-voice-design.md).
