@@ -17,6 +17,7 @@ struct ScyllasBandRuntime {
     std::unique_ptr<Engine> engine;
     std::string voices_json;
     std::mutex mutex;
+    bool pipeline = false;
     ScyllasBandTestNoise test_noise = nullptr;
     void* test_noise_user = nullptr;
 };
@@ -205,6 +206,16 @@ ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* op
 
 void scyllasband_runtime_destroy(ScyllasBandRuntime* runtime) { delete runtime; }
 
+ScyllasBandStatus scyllasband_runtime_set_pipeline(ScyllasBandRuntime* runtime, int32_t enabled) {
+    return guarded([&] {
+        require(runtime != nullptr, "runtime is required");
+        require(enabled == 0 || enabled == 1, "pipeline must be 0 or 1");
+        std::lock_guard<std::mutex> lock(runtime->mutex);
+        require(!enabled || runtime->engine->supports_pipeline(), "pipeline is not qualified for this backend/accelerator");
+        runtime->pipeline = enabled != 0;
+    });
+}
+
 const char* scyllasband_voices_json(ScyllasBandRuntime* runtime) { return runtime == nullptr ? "{}" : runtime->voices_json.c_str(); }
 
 ScyllasBandStatus scyllasband_warmup(ScyllasBandRuntime* runtime, const char* voice_id) {
@@ -242,6 +253,7 @@ ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* runtime, const Scyl
         std::lock_guard<std::mutex> lock(runtime->mutex);
         Engine& engine = *runtime->engine;
         engine.begin_request(generation);
+        options.pipeline = runtime->pipeline;
         std::vector<float> samples;
         std::string language;
         Json delivery;
@@ -273,6 +285,7 @@ ScyllasBandStatus scyllasband_synthesize_stream(ScyllasBandRuntime* runtime, con
         std::lock_guard<std::mutex> lock(runtime->mutex);
         Engine& engine = *runtime->engine;
         engine.begin_request(generation);
+        options.pipeline = runtime->pipeline;
         synthesize_stream(engine, options, [&](const StreamEvent& event) {
             const std::string metadata = event.metadata.dump();
             ScyllasBandEvent out{};

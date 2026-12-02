@@ -81,6 +81,7 @@ public:
     const std::string& bundle_dir() const { return bundle_dir_; }
     const char* backend_name() const { return backend_->name(); }
     std::string accelerator() const { return backend_->accelerator(); }
+    bool supports_pipeline() const { return backend_->supports_pipeline(); }
     const Json& manifest() const { return manifest_; }
     const std::vector<Voice>& voices() const { return voices_; }
     int sample_rate() const { return sample_rate_; }
@@ -118,6 +119,10 @@ public:
     uint64_t cancel_generation() const { return cancel_generation_.load(); }
     void begin_request(uint64_t generation) { active_generation_ = generation; }
     void request_cancel() { cancel_generation_.fetch_add(1); }
+    void check_cancelled() const;
+    // Only the owner of a bounded speculative task may set/reset this; join before resetting.
+    void stop_lookahead() { stop_lookahead_.store(true); }
+    void reset_lookahead_stop() { stop_lookahead_.store(false); }
 
 private:
     struct Bucket {
@@ -151,6 +156,7 @@ private:
     std::mutex graphs_mutex_;
     std::map<std::string, std::unique_ptr<Graph>> graphs_;
     std::atomic<uint64_t> cancel_generation_{0};
+    std::atomic<bool> stop_lookahead_{false};
     uint64_t active_generation_ = 0;
 };
 
@@ -181,6 +187,7 @@ struct SynthesisOptions {
     std::optional<uint64_t> seed;
     double temperature = 1.0;
     bool normalize = true;
+    bool pipeline = false;  // bounded flow lookahead, opt-in
 };
 
 Plan plan_text(Engine& engine, const SynthesisOptions& options);

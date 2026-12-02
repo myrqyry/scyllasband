@@ -79,6 +79,7 @@ scyllasband_runtime_destroy(runtime);
 | Function | Purpose |
 | --- | --- |
 | `scyllasband_runtime_create` / `_destroy` | Load a bundle; reuse one runtime for every request. |
+| `scyllasband_runtime_set_pipeline` | Opt into one-target flow/vocoder overlap on Linux x86-64 LiteRT CPU. |
 | `scyllasband_voices_json` | Backend, sample rate, release and voices with their languages. |
 | `scyllasband_warmup` | Load the graphs a short sentence needs before interactive use. |
 | `scyllasband_plan_json` | The normalized sentence plan for a request, without synthesizing. |
@@ -102,6 +103,23 @@ Request fields:
 A runtime serializes its requests; use separate runtimes for concurrent synthesis. Stream callbacks run on
 the calling thread and audio pointers are valid only during the callback; returning nonzero stops the
 request. Errors return a status and set the thread-local `scyllasband_last_error()`.
+
+### Optional streaming pipeline
+
+On Linux x86-64 with the LiteRT CPU backend, call
+`scyllasband_runtime_set_pipeline(runtime, 1)` between requests (or pass
+`--pipeline` to `scyllasband_speak`). The next target's flow runs while the
+current target's vocoder decodes, using only the preceding latents for its
+acoustic prefix. One speculative target is allowed, within the same chain.
+Callbacks stay ordered and on the calling thread; for speculative targets,
+the chunk-started event means the target is about to be delivered, not that
+its flow has just begun. The worker is joined before returning on success,
+cancellation or failure. No ABI struct changes or default behavior changes.
+Unsupported accelerators/platforms reject enabling this mode; injected
+test noise uses the sequential path to preserve callback-thread semantics.
+CPU thread count remains per graph; concurrent flow and decoding can use
+more cores and memory than serial execution. Test on the intended device.
+
 
 ## Build
 
@@ -195,6 +213,17 @@ PCM comparison against full input writes for all four unfused solvers, request i
 and failed-write invalidation, and cancellation between evaluations. The native CPU backend binds the
 14 invariant estimator inputs once per synthesis target; GPU/auto and other backends retain the full
 write path. A scoped binding is never valid across synthesis targets or a failed invocation.
+
+On Linux x86-64, the same LiteRT parity configuration adds
+`scyllasband_litert_pipeline`, which exercises real-model PCM parity,
+ordered caller-thread callbacks, bounded overlap, prompt first-audio
+delivery, cancellation, worker failures, and recovery. For repeatable
+public C ABI qualification and paired latency measurements:
+
+```bash
+PYTHONPATH=.. python tests/pipeline_harness.py --library build/litert/libscyllasband_native.so \
+    --bundle ../scyllasband/models/litert --threads 2 4 --pairs 4
+```
 
 The Unicode tables in `src/scyllasband_unicode_tables.inc` are pinned to Unicode 15.0.0 (CPython 3.12).
 Regenerate them with `python3.12 tools/generate_unicode_tables.py`, and use the same Python version to

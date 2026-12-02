@@ -73,8 +73,13 @@ public signature runner still rewrites inputs; do not use private LiteRT
 wrapper APIs as a silent substitute. GPU/auto and other backends retain
 the full-write behavior.
 
-Next: #2 bounded vocoder overlap, #11–13 FD/cache/cancel and #19 native pause
-floor. Use backend-specific tests and controlled latency measurements.
+#2 native bounded flow/vocoder overlap is implemented and qualified as an
+opt-in Linux x86-64 LiteRT CPU mode; see
+`2026-12-02-native-flow-vocoder-pipeline.md`. Android, GPU/auto and other
+backends are not qualified; default execution is sequential.
+
+Next: #11–13 FD/cache/cancel and #19 native pause floor. Use backend-specific
+tests and controlled latency measurements.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.

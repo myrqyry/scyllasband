@@ -18,7 +18,7 @@ const char* kUsage =
     "usage: scyllasband_speak --bundle DIR --voice ID (--text TEXT | --file PATH) [--output OUT.wav]\n"
     "  [--language CODE] [--delivery SPEC] [--speed 1.0] [--steps N] [--sampler heun|euler] [--seed N]\n"
     "  [--temperature 1.0] [--threads N] [--accelerator cpu|gpu|auto|ane] [--no-normalize] [--metadata OUT.json]\n"
-    "  [--plan-only] [--stream] [--warmup] [--timings N]\n"
+    "  [--plan-only] [--stream] [--warmup] [--pipeline] [--timings N]\n"
     "  --timings N: speak the text N times in this process and print load, warm-up and per-request first-audio and total\n"
     "  times as JSON (the first request includes opening its graphs; later ones show a warm runtime)\n";
 
@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     ScyllasBandRequest request;
     scyllasband_request_init(&request);
     std::string voice, language, delivery;
-    bool plan_only = false, stream = false, warm = false;
+    bool plan_only = false, stream = false, warm = false, pipeline = false;
     int threads = 0, timings = 0;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
         else if (arg == "--plan-only") plan_only = true;
         else if (arg == "--stream") stream = true;
         else if (arg == "--warmup") warm = true;
+        else if (arg == "--pipeline") pipeline = true;
         else if (arg == "--timings") timings = std::stoi(value());
         else {
             std::fprintf(stderr, "unknown argument %s\n%s", arg.c_str(), kUsage);
@@ -122,6 +123,11 @@ int main(int argc, char** argv) {
     const auto load_start = std::chrono::steady_clock::now();
     if (scyllasband_runtime_create(&options, &runtime) != SCYLLASBAND_OK) return fail("cannot load the bundle");
     const double load_ms = milliseconds_since(load_start);
+    if (pipeline && scyllasband_runtime_set_pipeline(runtime, 1) != SCYLLASBAND_OK) {
+        const int status = fail("cannot enable pipeline");
+        scyllasband_runtime_destroy(runtime);
+        return status;
+    }
     double warmup_ms = 0.0;
     if (warm) {
         const auto start = std::chrono::steady_clock::now();

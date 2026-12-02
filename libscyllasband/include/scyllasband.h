@@ -126,6 +126,10 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_request_set_quality(ScyllasBandReq
 
 SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* options, ScyllasBandRuntime** out_runtime);
 SCYLLASBAND_API void scyllasband_runtime_destroy(ScyllasBandRuntime* runtime);
+/* Opt-in one-target flow lookahead on qualified Linux x86-64 LiteRT CPU builds.
+   Defaults off. Returns INVALID_ARGUMENT if enabling on an unsupported backend.
+   Set between requests, never inside a stream callback. No struct layout change. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_set_pipeline(ScyllasBandRuntime* runtime, int32_t enabled);
 
 /* {"backend", "accelerator", "sample_rate", "release_id", "default_voice", "voices": [{"id", "languages", "default_language"}]}.
    Owned by the runtime. */

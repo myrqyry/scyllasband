@@ -307,6 +307,13 @@ public:
             default: return "cpu";
         }
     }
+    bool supports_pipeline() const override {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+        return options_.accelerator == SCYLLASBAND_ACCELERATOR_CPU;
+#else
+        return false;
+#endif
+    }
     std::unique_ptr<Graph> open(const std::string& component, const Json& spec) override {
         const Json& artifact = spec.get("artifacts").get("litert");
         const std::string path = options_.bundle_dir + "/" + artifact.get("path").str();

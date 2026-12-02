@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <iterator>
 #include <random>
 #include <set>
@@ -281,9 +282,13 @@ Graph& Engine::graph(const std::string& component) {
     return *slot;
 }
 
+void Engine::check_cancelled() const {
+    if (stop_lookahead_.load() || cancel_generation_.load() != active_generation_) throw CancelledError();
+}
+
 GraphOutput Engine::run(const std::string& component, const std::vector<TensorView>& inputs,
                         const std::shared_ptr<BindingScope>& scope) {
-    if (cancel_generation_.load() != active_generation_) throw CancelledError();
+    check_cancelled();
     return scope ? graph(component).run_scoped(inputs, scope) : graph(component).run(inputs);
 }
 
@@ -845,7 +850,9 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
     if (plan.chunks.empty()) throw std::invalid_argument("Nothing to speak: the text has no words");
     const auto started = std::chrono::steady_clock::now();
     const int chunk_count = static_cast<int>(plan.chunks.size());
+    const bool pipeline = options.pipeline && engine.supports_pipeline() && !chunk_noise;
     auto send = [&](StreamEvent event) {
+        if (pipeline) engine.check_cancelled();
         event.chunk_count = chunk_count;
         if (!emit(event)) throw CancelledError();
     };
@@ -869,11 +876,33 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
         std::vector<float> tail;  // [D, tail_frames]: the chain's last latents, the next target's prefix and decode context
         int64_t tail_frames = 0;
         std::size_t start = 0;
-        while (true) {
-            Target target = next_target(engine, stream, start, spoken == 0, delivery, options.speed);
+        struct Prepared {
+            PlanChunk chunk;
+            std::optional<uint64_t> seed;
+            SentenceResult result;
+            std::vector<float> left;
+            int64_t left_frames;
+            std::size_t end;
+        };
+        // Exactly one speculative flow task. Its destructor stops only this request,
+        // then joins before the chain, tail, noise generator or engine can go away.
+        struct Lookahead {
+            Engine& engine;
+            std::future<Prepared> future;
+            ~Lookahead() {
+                if (future.valid()) {
+                    engine.stop_lookahead();
+                    future.wait();
+                    engine.reset_lookahead_stop();
+                }
+            }
+        };
+        auto prepare = [&](bool first, bool notify) -> Prepared {
+            if (pipeline) engine.check_cancelled();
+            Target target = next_target(engine, stream, start, first, delivery, options.speed);
             const PlanChunk chunk = stream.target_chunk(start, target.end);
             const std::optional<uint64_t> seed = options.seed ? std::optional<uint64_t>(*options.seed + static_cast<uint64_t>(chunk.index)) : std::nullopt;
-            send(StreamEvent{StreamEvent::kChunkStarted, &chunk, 0, nullptr, chunk.to_json()});
+            if (notify) send(StreamEvent{StreamEvent::kChunkStarted, &chunk, 0, nullptr, chunk.to_json()});
 
             const uint64_t draw_seed = seed ? *seed : (static_cast<uint64_t>(entropy()) << 32) ^ entropy();
             NoiseFn noise = [&](int64_t frames, float* out) {
@@ -882,7 +911,6 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             };
             SentenceResult result = engine.synthesize_sentence(target.sentence, chunk.voice, chunk.language, delivery, tail, tail_frames,
                                                                settings.steps, settings.sampler, options.speed, noise, &target.durations);
-            std::vector<float> audio = engine.decode(result.latents, result.frames, chunk.voice, chunk.language, tail, tail_frames);
             const int64_t joined_frames = tail_frames + result.frames, kept = std::min(joined_frames, keep);
             std::vector<float> next_tail(D * static_cast<std::size_t>(kept));
             for (std::size_t d = 0; d < D; ++d) {
@@ -893,8 +921,27 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
                                              : result.latents[d * static_cast<std::size_t>(result.frames) + static_cast<std::size_t>(source - tail_frames)];
                 }
             }
+            Prepared prepared{chunk, seed, std::move(result), std::move(tail), tail_frames, target.end};
             tail = std::move(next_tail);
             tail_frames = kept;
+            start = target.end;
+            return prepared;
+        };
+        Lookahead lookahead{engine, {}};
+        Prepared current = prepare(spoken == 0, true);
+        while (true) {
+            // Only the worker accesses the mutable stream/tail while it runs.
+            // The caller decodes owned latent/context snapshots and delivers callbacks.
+            bool more = false;
+            if (pipeline) {
+                more = !stream.at_end(current.end);
+                if (more) lookahead.future = std::async(std::launch::async, [&] { return prepare(false, false); });
+            }
+            const PlanChunk& chunk = current.chunk;
+            const SentenceResult& result = current.result;
+            const auto& seed = current.seed;
+            std::vector<float> audio = engine.decode(result.latents, result.frames, chunk.voice, chunk.language,
+                                                      current.left, current.left_frames);
             ++spoken;
             if (!first_audio_ms) first_audio_ms = elapsed_ms(started);
             Json metadata{Json::Object{}};
@@ -904,8 +951,14 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             metadata.set("first_audio_ms", Json(round1(*first_audio_ms)));
             chunk_metadata.push(metadata);
             send(StreamEvent{StreamEvent::kAudio, &chunk, 0, &audio, metadata});
-            if (stream.at_end(target.end)) break;
-            start = target.end;
+            if (pipeline) {
+                if (!more) break;
+                current = lookahead.future.get();
+                send(StreamEvent{StreamEvent::kChunkStarted, &current.chunk, 0, nullptr, current.chunk.to_json()});
+            } else {
+                if (stream.at_end(current.end)) break;
+                current = prepare(false, true);
+            }
         }
     }
     Json summary{Json::Object{}};

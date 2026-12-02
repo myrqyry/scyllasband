@@ -107,7 +107,8 @@ if(_scyllasband_sdk_include)
 endif()
 # C and C++ only: swiftc takes neither NAME=value definitions nor clang's floating-point flags.
 target_compile_definitions(scyllasband_core PUBLIC $<$<COMPILE_LANGUAGE:C,CXX,OBJCXX>:${_scyllasband_backend_define};SCYLLASBAND_BUILDING>)
-target_link_libraries(scyllasband_core PUBLIC "${_scyllasband_sdk_library}" ${CMAKE_DL_LIBS})
+find_package(Threads REQUIRED)
+target_link_libraries(scyllasband_core PUBLIC "${_scyllasband_sdk_library}" ${CMAKE_DL_LIBS} Threads::Threads)
 set_target_properties(scyllasband_core PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden
@@ -167,6 +168,14 @@ if(SCYLLASBAND_BUILD_TESTS)
             add_test(NAME scyllasband_litert_binding
                      COMMAND scyllasband_litert_binding_test "${SCYLLASBAND_PARITY_BUNDLE}")
             set_tests_properties(scyllasband_litert_binding PROPERTIES TIMEOUT 3600)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+                add_executable(scyllasband_litert_pipeline_test tests/litert_pipeline_test.cpp)
+                target_link_libraries(scyllasband_litert_pipeline_test PRIVATE scyllasband_core)
+                set_target_properties(scyllasband_litert_pipeline_test PROPERTIES BUILD_RPATH "${_scyllasband_sdk_library_dir}")
+                add_test(NAME scyllasband_litert_pipeline
+                         COMMAND scyllasband_litert_pipeline_test "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_litert_pipeline PROPERTIES TIMEOUT 180)
+            endif()
         endif()
         if(SCYLLASBAND_PARITY_BUNDLE AND SCYLLASBAND_PARITY_PYTHON)
             add_test(NAME scyllasband_parity
