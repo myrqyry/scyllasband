@@ -78,8 +78,13 @@ opt-in Linux x86-64 LiteRT CPU mode; see
 `2026-12-02-native-flow-vocoder-pipeline.md`. Android, GPU/auto and other
 backends are not qualified; default execution is sequential.
 
-Next: #11–13 FD/cache/cancel and #19 native pause floor. Use backend-specific
-tests and controlled latency measurements.
+#13 cooperative cancellation is implemented (417829f); #11 native file
+regions and opt-in Android APK loading are implemented and physically qualified.
+See the follow-up below and `2026-12-02-native-model-regions.md`.
+#12 cache persistence is blocked by missing exported SDK configuration
+symbols. Next actionable item: #19 native pause floor, with an additive
+ABI and actual Python/native timing parity. Revisit #12 once a supported
+cache configuration path is available.
 The remaining audit proposals are candidates, not implemented requirements.
 No downstream app reinstall, service restart, model replacement or push
 was performed in this pass.

@@ -95,6 +95,16 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
     if (!std::filesystem::is_regular_file(manifest_path)) throw std::invalid_argument("No manifest.json in " + bundle_dir_);
     manifest_ = Json::parse_file(manifest_path.string());
     validate();
+    for (const auto& region : options.model_regions) {
+        bool known = false;
+        for (const auto& entry : manifest_.get("components").items()) {
+            if (entry.second.get("artifacts").get(backend_->name()).get("path").str() == region.path) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) throw std::invalid_argument("Unknown model region: " + region.path);
+    }
     const Json& assets = manifest_.get("assets");
     const Json& controls = manifest_.get("controls");
     auto asset = [&](const std::string& key) { return bundle_dir_ + "/" + assets.get(key).str(); };
@@ -209,7 +219,9 @@ void Engine::validate() const {
             throw std::invalid_argument("Bundle component '" + name + "' has no " + backend + " artifact; this runtime was built for " + backend +
                                         " bundles");
         }
-        if (!std::filesystem::exists(std::filesystem::path(bundle_dir_) / artifact.get("path").str())) {  // Apple assets are directories
+        const std::string path = artifact.get("path").str();
+        if (path.empty() || (!backend_->has_model_region(path) &&
+                             !std::filesystem::exists(std::filesystem::path(bundle_dir_) / path))) {  // Apple assets are directories
             throw std::invalid_argument("Bundle component '" + name + "' has no " + backend + " artifact at " + artifact.get("path").str());
         }
     }

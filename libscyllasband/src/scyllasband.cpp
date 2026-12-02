@@ -176,13 +176,29 @@ ScyllasBandStatus scyllasband_request_set_quality(ScyllasBandRequest* request, S
 }
 
 ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* options, ScyllasBandRuntime** out_runtime) {
+    return scyllasband_runtime_create_with_model_regions(options, nullptr, 0, out_runtime);
+}
+
+ScyllasBandStatus scyllasband_runtime_create_with_model_regions(const ScyllasBandRuntimeOptions* options,
+                                                              const ScyllasBandModelRegion* regions, uint32_t region_count,
+                                                              ScyllasBandRuntime** out_runtime) {
     return guarded([&] {
         require(out_runtime != nullptr, "out_runtime is required");
         *out_runtime = nullptr;
         require(options != nullptr && options->bundle_dir != nullptr && options->bundle_dir[0] != '\0', "options.bundle_dir is required");
         require(options->threads >= 0, "options.threads must be zero or positive");
+        require(region_count == 0 || regions != nullptr, "model regions are required");
+#if !defined(SCYLLASBAND_WITH_LITERT) || !defined(__linux__)
+        require(region_count == 0, "model regions require Linux/Android LiteRT");
+#endif
+        BackendOptions backend{options->bundle_dir, options->threads, static_cast<int>(options->accelerator)};
+        backend.model_regions.reserve(region_count);
+        for (uint32_t i = 0; i < region_count; ++i) {
+            require(regions[i].artifact_path != nullptr, "model region artifact_path is required");
+            backend.model_regions.push_back({regions[i].artifact_path, regions[i].fd, regions[i].offset, regions[i].size});
+        }
         auto runtime = std::make_unique<ScyllasBandRuntime>();
-        runtime->engine = std::make_unique<Engine>(BackendOptions{options->bundle_dir, options->threads, static_cast<int>(options->accelerator)});
+        runtime->engine = std::make_unique<Engine>(backend);
         Engine& engine = *runtime->engine;
         Json info{Json::Object{}};
         info.set("backend", Json(engine.backend_name()));

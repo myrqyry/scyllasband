@@ -113,3 +113,19 @@ Synthesis uses the bundle defaults (Euler, 4 steps); `steps` is an optional para
 - `app` owns the marker editor, point dialog, document segmentation, lifecycle and audio playback.
 
 The app needs no network, microphone or storage permission.
+
+
+## Optional uncompressed APK model loading
+
+Existing `initialize()` callers continue using the extracted bundle. To avoid
+copying large LiteRT model assets into no-backup storage, explicitly call
+`initializeFromApk(threadCount = 2)` instead. Both methods are blocking.
+The sample's `androidResources.noCompress` already includes `tflite`.
+The wrapper opens each unique graph artifact with `AssetManager.openFd` and
+installs the manifest/frontend assets in a separate metadata directory.
+The native runtime owns duplicates of the descriptors, so the Java descriptors
+are closed after initialization. `usesApkModelRegions` reports the selected
+path; compressed assets or non-LiteRT backends use the extracted installer.
+Existing extracted copies are not automatically deleted.
+
+See `qualification/README.md` for the isolated physical-device qualification.

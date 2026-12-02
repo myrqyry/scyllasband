@@ -20,6 +20,10 @@ class ScyllasBand private constructor(
     var bundleInfo: ScyllasBandBundleInfo? = null
         private set
 
+    /** True only after successful native initialization from uncompressed APK model regions. */
+    var usesApkModelRegions: Boolean = false
+        private set
+
     /**
      * Installs the bundle, creates the runtime and warms it up. Blocking: call it off the main thread.
      *
@@ -31,18 +35,38 @@ class ScyllasBand private constructor(
     fun initialize(
         threadCount: Int = 0,
         accelerator: ScyllasBandAccelerator = ScyllasBandAccelerator.CPU,
+    ): ScyllasBandBundleInfo = initializeInternal(threadCount, accelerator, false)
+
+    /**
+     * Prefer model regions in the installed APK (LiteRT only). Copies only frontend assets.
+     * Compressed APK models or another backend use the original extracted installer.
+     * Call off the main thread; an already initialized runtime is unchanged.
+     */
+    @Synchronized
+    fun initializeFromApk(
+        threadCount: Int = 0,
+        accelerator: ScyllasBandAccelerator = ScyllasBandAccelerator.CPU,
+    ): ScyllasBandBundleInfo = initializeInternal(threadCount, accelerator, true)
+
+    private fun initializeInternal(
+        threadCount: Int,
+        accelerator: ScyllasBandAccelerator,
+        preferApk: Boolean,
     ): ScyllasBandBundleInfo {
         bundleInfo?.let { return it }
         require(threadCount >= 0) { "threadCount must not be negative" }
-        val bundle = ScyllasBandAssetInstaller(appContext).install()
-        return try {
-            open(bundle.absolutePath, threadCount, accelerator)
-        } catch (error: Exception) {
-            // AUTO promises a working runtime: a GPU that compiles but fails its first invoke (the warmup)
-            // is replaced by the CPU.
-            if (accelerator != ScyllasBandAccelerator.AUTO) throw error
-            Log.w(TAG, "GPU runtime failed, falling back to the CPU: ${error.message}")
-            open(bundle.absolutePath, threadCount, ScyllasBandAccelerator.CPU)
+        val installer = ScyllasBandAssetInstaller(appContext)
+        val regions = if (preferApk && ScyllasBandNative.backend() == "litert") installer.prepareApkModels() else null
+        regions.use { apk ->
+            val bundle = apk?.metadataDirectory ?: installer.install()
+            return try {
+                open(bundle.absolutePath, threadCount, accelerator, apk)
+            } catch (error: Exception) {
+                // Preserve AUTO's CPU fallback; both attempts use the same still-open descriptors.
+                if (accelerator != ScyllasBandAccelerator.AUTO) throw error
+                Log.w(TAG, "GPU runtime failed, falling back to the CPU: ${error.message}")
+                open(bundle.absolutePath, threadCount, ScyllasBandAccelerator.CPU, apk)
+            }
         }
     }
 
@@ -50,14 +74,27 @@ class ScyllasBand private constructor(
         bundlePath: String,
         threadCount: Int,
         accelerator: ScyllasBandAccelerator,
+        apk: ScyllasBandAssetInstaller.ApkModels?,
     ): ScyllasBandBundleInfo {
-        val handle = ScyllasBandNative.create(bundlePath, threadCount, accelerator.code)
+        val handle = if (apk == null) {
+            ScyllasBandNative.create(bundlePath, threadCount, accelerator.code)
+        } else {
+            val entries = apk.regions.entries.toList()
+            ScyllasBandNative.createWithModelRegions(
+                bundlePath, threadCount, accelerator.code,
+                entries.map { it.key }.toTypedArray(),
+                entries.map { it.value.parcelFileDescriptor.fd }.toIntArray(),
+                entries.map { it.value.startOffset }.toLongArray(),
+                entries.map { it.value.declaredLength }.toLongArray(),
+            )
+        }
         check(handle != 0L) { "Scylla's Band native runtime returned an invalid handle" }
         try {
             val info = parseBundleInfo(ScyllasBandNative.voicesJson(handle))
             ScyllasBandNative.warmup(handle, info.voices.first().id)
             nativeHandle = handle
             bundleInfo = info
+            usesApkModelRegions = apk != null
             return info
         } catch (error: Throwable) {
             ScyllasBandNative.destroy(handle)
@@ -132,6 +169,7 @@ class ScyllasBand private constructor(
         val handle = synchronized(handleLock) { nativeHandle.also { nativeHandle = 0L } }
         if (handle != 0L) ScyllasBandNative.destroy(handle)
         bundleInfo = null
+        usesApkModelRegions = false
     }
 
     private fun chunkTextFromMetadata(metadataJson: String): String? =

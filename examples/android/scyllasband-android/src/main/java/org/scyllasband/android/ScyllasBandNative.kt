@@ -7,6 +7,11 @@ internal object ScyllasBandNative {
 
     external fun create(bundlePath: String, threadCount: Int, accelerator: Int): Long
 
+    external fun createWithModelRegions(
+        bundlePath: String, threadCount: Int, accelerator: Int,
+        paths: Array<String>, fds: IntArray, offsets: LongArray, lengths: LongArray,
+    ): Long
+
     external fun voicesJson(handle: Long): String
 
     external fun backend(): String

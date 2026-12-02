@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -146,6 +147,65 @@ Java_org_scyllasband_android_ScyllasBandNative_create(
         return 0;
     }
     return static_cast<jlong>(reinterpret_cast<intptr_t>(runtime));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_scyllasband_android_ScyllasBandNative_createWithModelRegions(
+    JNIEnv* environment, jobject, jstring bundle_path, jint thread_count, jint accelerator,
+    jobjectArray paths, jintArray fds, jlongArray offsets, jlongArray lengths
+) {
+    try {
+        UtfChars path(environment, bundle_path);
+        if (!path.get() || thread_count < 0 || accelerator < SCYLLASBAND_ACCELERATOR_CPU ||
+            accelerator > SCYLLASBAND_ACCELERATOR_AUTO || !paths || !fds || !offsets || !lengths) {
+            throw_java(environment, "Invalid model region options");
+            return 0;
+        }
+        const jsize count = environment->GetArrayLength(paths);
+        if (count <= 0 || environment->GetArrayLength(fds) != count ||
+            environment->GetArrayLength(offsets) != count || environment->GetArrayLength(lengths) != count) {
+            throw_java(environment, "Invalid model region array sizes");
+            return 0;
+        }
+        std::vector<jint> fd_values(count);
+        std::vector<jlong> offset_values(count), length_values(count);
+        environment->GetIntArrayRegion(fds, 0, count, fd_values.data());
+        environment->GetLongArrayRegion(offsets, 0, count, offset_values.data());
+        environment->GetLongArrayRegion(lengths, 0, count, length_values.data());
+        if (environment->ExceptionCheck()) return 0;
+        std::vector<std::string> names;
+        names.reserve(count);
+        for (jsize i = 0; i < count; ++i) {
+            auto name = static_cast<jstring>(environment->GetObjectArrayElement(paths, i));
+            if (environment->ExceptionCheck()) return 0;
+            {
+                UtfChars utf(environment, name);
+                if (!utf.get() || fd_values[i] < 0 || offset_values[i] < 0 || length_values[i] <= 0) {
+                    if (!environment->ExceptionCheck()) throw_java(environment, "Invalid model region");
+                    return 0;
+                }
+                names.emplace_back(utf.get());
+            }
+            environment->DeleteLocalRef(name);
+        }
+        std::vector<ScyllasBandModelRegion> regions;
+        regions.reserve(count);
+        for (jsize i = 0; i < count; ++i)
+            regions.push_back({names[i].c_str(), fd_values[i], static_cast<uint64_t>(offset_values[i]),
+                               static_cast<uint64_t>(length_values[i])});
+        ScyllasBandRuntimeOptions options{path.get(), thread_count, static_cast<ScyllasBandAccelerator>(accelerator)};
+        ScyllasBandRuntime* runtime = nullptr;
+        const auto status = scyllasband_runtime_create_with_model_regions(&options, regions.data(),
+                                                                         static_cast<uint32_t>(regions.size()), &runtime);
+        if (status != SCYLLASBAND_OK || !runtime) {
+            throw_java(environment, last_error_or("Unable to create Scylla's Band APK runtime"));
+            return 0;
+        }
+        return static_cast<jlong>(reinterpret_cast<intptr_t>(runtime));
+    } catch (const std::exception& error) {
+        if (!environment->ExceptionCheck()) throw_java(environment, error.what());
+        return 0;
+    }
 }
 
 extern "C" JNIEXPORT jstring JNICALL

@@ -17,6 +17,8 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -24,6 +26,11 @@
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <dlfcn.h>
+#endif
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace scyllasband {
@@ -71,12 +78,56 @@ std::string runtime_library_dir() {
     return {};
 }
 
+// Runtime owns its descriptor from creation until all lazily opened models retire.
+class OwnedRegion {
+public:
+    explicit OwnedRegion(const ModelRegion& region) : offset(region.offset), size(region.size) {
+#if defined(__linux__)
+        const std::filesystem::path rel(region.path);
+        if (rel.empty() || rel.is_absolute() || rel.lexically_normal().generic_string() != region.path ||
+            std::any_of(rel.begin(), rel.end(), [](const auto& part) { return part == ".." || part == "."; }))
+            throw std::invalid_argument("Invalid model region path: " + region.path);
+        struct stat st{};
+        if (region.fd < 0 || fstat(region.fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+            !region.size || region.offset > static_cast<uint64_t>(st.st_size) ||
+            region.size > static_cast<uint64_t>(st.st_size) - region.offset ||
+            region.offset > std::numeric_limits<std::size_t>::max() || region.size > std::numeric_limits<std::size_t>::max())
+            throw std::invalid_argument("Invalid model region bounds or descriptor: " + region.path);
+        // LiteRT maps the bytes read-only; reject a write-only descriptor early.
+        const int flags = fcntl(region.fd, F_GETFL);
+        if (flags < 0 || (flags & O_ACCMODE) == O_WRONLY)
+            throw std::invalid_argument("Unreadable model region: " + region.path);
+        fd = fcntl(region.fd, F_DUPFD_CLOEXEC, 0);
+        if (fd < 0) throw std::runtime_error("Cannot duplicate model region: " + region.path);
+#else
+        throw std::invalid_argument("Model regions require Linux/Android LiteRT");
+#endif
+    }
+    ~OwnedRegion() {
+#if defined(__linux__)
+        if (fd >= 0) close(fd);
+#endif
+    }
+    OwnedRegion(const OwnedRegion&) = delete;
+    OwnedRegion& operator=(const OwnedRegion&) = delete;
+    int fd = -1;
+    const uint64_t offset, size;
+};
+
 class Model {
 public:
     Model(LiteRtEnvironment env, const std::string& path, int threads, int accelerator,
-          std::function<bool()> cancel_check)
+          std::function<bool()> cancel_check, const OwnedRegion* region)
         : env_(env), cancel_check_(std::move(cancel_check)) {
-        check(LiteRtCreateModelFromFile(env, path.c_str(), &model_), "loading " + path);
+#if defined(__linux__)
+        if (region) {
+            check(LiteRtCreateModelFromFd(env, region->fd, static_cast<std::size_t>(region->offset),
+                                          static_cast<std::size_t>(region->size), &model_), "loading region " + path);
+        } else
+#endif
+        {
+            check(LiteRtCreateModelFromFile(env, path.c_str(), &model_), "loading " + path);
+        }
         LiteRtHwAcceleratorSet hardware = kLiteRtHwAcceleratorCpu;
         if (accelerator == SCYLLASBAND_ACCELERATOR_GPU || accelerator == SCYLLASBAND_ACCELERATOR_AUTO) hardware = kLiteRtHwAcceleratorGpu | kLiteRtHwAcceleratorCpu;
         LiteRtStatus status = compile(hardware, threads);
@@ -293,6 +344,11 @@ private:
 class LiteRtBackend final : public Backend {
 public:
     explicit LiteRtBackend(BackendOptions options) : options_(std::move(options)) {
+        for (const auto& region : options_.model_regions) {
+            if (regions_.count(region.path)) throw std::invalid_argument("Duplicate model region: " + region.path);
+            regions_.emplace(region.path, std::make_unique<OwnedRegion>(region));
+        }
+        options_.model_regions.clear();  // no borrowed descriptors survive initialization
         std::vector<LiteRtEnvOption> env_options;
         auto int_option = [&](LiteRtEnvOptionTag tag, int64_t value) {
             LiteRtEnvOption option{};
@@ -334,15 +390,19 @@ public:
         return false;
 #endif
     }
+    bool has_model_region(const std::string& path) const override { return regions_.count(path) != 0; }
     void set_cancel_check(std::function<bool()> predicate) override {
         if (!models_.empty()) throw std::logic_error("Set cancellation before opening LiteRT models");
         cancel_check_ = std::move(predicate);
     }
     std::unique_ptr<Graph> open(const std::string& component, const Json& spec) override {
         const Json& artifact = spec.get("artifacts").get("litert");
-        const std::string path = options_.bundle_dir + "/" + artifact.get("path").str();
+        const std::string rel = artifact.get("path").str();
+        const std::string path = options_.bundle_dir + "/" + rel;
+        const auto region = regions_.find(rel);
         std::shared_ptr<Model>& model = models_[path];
-        if (!model) model = std::make_shared<Model>(env_, path, threads(), options_.accelerator, cancel_check_);
+        if (!model) model = std::make_shared<Model>(env_, path, threads(), options_.accelerator, cancel_check_,
+                                                     region == regions_.end() ? nullptr : region->second.get());
         std::string signature = artifact.get("signature").str("serving_default");
         try {
             return std::make_unique<LiteRtGraph>(model, signature, spec, options_.accelerator == SCYLLASBAND_ACCELERATOR_CPU);
@@ -362,6 +422,7 @@ private:
     std::function<bool()> cancel_check_;
     std::string library_dir_;
     LiteRtEnvironment env_ = nullptr;
+    std::map<std::string, std::unique_ptr<OwnedRegion>> regions_;
     std::map<std::string, std::shared_ptr<Model>> models_;
 };
 

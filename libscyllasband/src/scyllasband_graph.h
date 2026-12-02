@@ -49,10 +49,17 @@ public:
     }
 };
 
+struct ModelRegion {
+    std::string path;
+    int fd;
+    uint64_t offset, size;
+};
+
 struct BackendOptions {
     std::string bundle_dir;
     int threads = 0;
     int accelerator = 0;  // ScyllasBandAccelerator
+    std::vector<ModelRegion> model_regions;  // borrowed during backend construction
 };
 
 class Backend {
@@ -61,6 +68,7 @@ public:
     virtual const char* name() const = 0;  // the manifest artifact key: "onnx" or "litert"
     virtual std::string accelerator() const { return "cpu"; }
     virtual bool supports_pipeline() const { return false; }
+    virtual bool has_model_region(const std::string&) const { return false; }
     // Set once before opening graphs; predicate is noexcept and thread-safe.
     virtual void set_cancel_check(std::function<bool()>) {}
     virtual std::unique_ptr<Graph> open(const std::string& component, const Json& spec) = 0;

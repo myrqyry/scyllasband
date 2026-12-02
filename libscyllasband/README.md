@@ -79,6 +79,7 @@ scyllasband_runtime_destroy(runtime);
 | Function | Purpose |
 | --- | --- |
 | `scyllasband_runtime_create` / `_destroy` | Load a bundle; reuse one runtime for every request. |
+| `scyllasband_runtime_create_with_model_regions` | Linux/Android LiteRT: load model byte ranges from uncompressed APK/file regions. |
 | `scyllasband_runtime_set_pipeline` | Opt into one-target flow/vocoder overlap on Linux x86-64 LiteRT CPU. |
 | `scyllasband_voices_json` | Backend, sample rate, release and voices with their languages. |
 | `scyllasband_warmup` | Load the graphs a short sentence needs before interactive use. |
@@ -108,6 +109,26 @@ Cancellation is checked before graph creation, before graph execution and after 
 also registers a cooperative SDK cancellation callback when supported. A delegated kernel may run
 to completion before the SDK polls again. The model and its buffers remain alive until the invocation
 returns; cancelled output is discarded, and subsequent requests can reuse the runtime.
+
+### Model regions (Linux/Android LiteRT)
+
+The additive `scyllasband_runtime_create_with_model_regions` entry point accepts
+one `ScyllasBandModelRegion` per unique artifact path in the manifest. Supply a
+readable regular-file descriptor, offset and nonzero length for each immutable
+uncompressed graph. The runtime validates the ranges and duplicates descriptors
+before creation returns, so the caller can immediately close its descriptors.
+Lazy graph loading uses `LiteRtCreateModelFromFd`; different signatures sharing
+one artifact also share its compiled model. Frontend assets and the manifest
+remain regular files under the bundle directory. Unregistered artifacts still
+use the original disk path. Invalid regions are rejected, not silently ignored.
+
+The Android wrapper exposes `initializeFromApk()` as an explicit alternative
+to `initialize()`. Package `.tflite` assets uncompressed. APK initialization
+copies frontend assets to a separate metadata directory and retains only
+native-owned descriptors for model loading. Compressed entries or a non-LiteRT
+backend select the extracted installer; the original initialize method and
+existing extracted bundle are unchanged. Check `usesApkModelRegions` to know
+which path was selected.
 
 ### Optional streaming pipeline
 
@@ -229,6 +250,13 @@ public C ABI qualification and paired latency measurements:
 PYTHONPATH=.. python tests/pipeline_harness.py --library build/litert/libscyllasband_native.so \
     --bundle ../scyllasband/models/litert --threads 2 4 --pairs 4
 ```
+
+With a Linux LiteRT parity bundle, `scyllasband_litert_model_regions` uses
+a real uncompressed APK-style ZIP archive, including non-page-aligned regions,
+and compares C ABI audio and metadata against conventional file loading. It
+also tests invalid ranges/paths, missing and duplicate regions, descriptor
+ownership across lazy loading, and descriptor cleanup. The Android device
+probe is in `../examples/android/qualification/ApkModelRegionProbe.kt`.
 
 The Unicode tables in `src/scyllasband_unicode_tables.inc` are pinned to Unicode 15.0.0 (CPython 3.12).
 Regenerate them with `python3.12 tools/generate_unicode_tables.py`, and use the same Python version to

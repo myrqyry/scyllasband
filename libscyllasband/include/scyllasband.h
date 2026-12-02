@@ -68,6 +68,17 @@ typedef struct {
     ScyllasBandAccelerator accelerator;   /* LiteRT and Apple builds; ONNX Runtime builds run on CPU */
 } ScyllasBandRuntimeOptions;
 
+/* An immutable, uncompressed graph artifact in a regular file (e.g. APK asset).
+   artifact_path is the exact relative path in manifest.json. The runtime
+   duplicates fd during creation; the caller may close it immediately afterward.
+   The region must remain immutable throughout the runtime's lifetime. */
+typedef struct {
+    const char* artifact_path;
+    int32_t fd;
+    uint64_t offset;
+    uint64_t size;
+} ScyllasBandModelRegion;
+
 typedef struct {
     const char* text;
     const char* voice_id;
@@ -125,6 +136,12 @@ SCYLLASBAND_API void scyllasband_request_init(ScyllasBandRequest* request);
 SCYLLASBAND_API ScyllasBandStatus scyllasband_request_set_quality(ScyllasBandRequest* request, ScyllasBandQuality quality);
 
 SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* options, ScyllasBandRuntime** out_runtime);
+/* Linux/Android LiteRT: load registered model regions without extracting graph
+   files. Manifest and frontend assets still live in options->bundle_dir.
+   Unregistered artifacts use the regular file path. No existing ABI changes. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_runtime_create_with_model_regions(
+    const ScyllasBandRuntimeOptions* options, const ScyllasBandModelRegion* regions,
+    uint32_t region_count, ScyllasBandRuntime** out_runtime);
 SCYLLASBAND_API void scyllasband_runtime_destroy(ScyllasBandRuntime* runtime);
 /* Opt-in one-target flow lookahead on qualified Linux x86-64 LiteRT CPU builds.
    Defaults off. Returns INVALID_ARGUMENT if enabling on an unsupported backend.
