@@ -21,6 +21,9 @@ const char* const kGraphContract = "scyllasband_measured_delivery_v2";
 namespace {
 
 const char* const kContractVersion = "1.0.0";
+const char* const kDynamicContract = "scyllasband_preview_conditioning_v1";
+const std::vector<std::string> kReferenceInputs = {"preview_identity", "preview_baseline",
+    "preview_delta", "preview_mask", "preview_confidence", "preview_speaker"};
 const std::vector<std::string> kDurationInputs = {"span_phone_ids", "span_segment_ids", "span_mask", "voice_id", "language_id",
                                                   "delivery_values", "delivery_present"};
 const std::vector<std::string> kContextInputs = {"span_context_phone_ids", "span_context_segment_ids", "span_context_mask"};
@@ -96,6 +99,7 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
     const std::filesystem::path manifest_path = std::filesystem::path(bundle_dir_) / "manifest.json";
     if (!std::filesystem::is_regular_file(manifest_path)) throw std::invalid_argument("No manifest.json in " + bundle_dir_);
     manifest_ = Json::parse_file(manifest_path.string());
+    dynamic_conditioning_ = manifest_.get("controls").get("graph_input_contract").str() == kDynamicContract;
     validate();
     for (const auto& region : options.model_regions) {
         bool known = false;
@@ -180,7 +184,10 @@ void Engine::validate() const {
         throw std::invalid_argument("Bundle contract_version '" + manifest_.get("contract_version").str() + "' != '" + kContractVersion + "'");
     }
     const Json& controls = manifest_.get("controls");
-    if (controls.get("graph_input_contract").str() != kGraphContract) {
+    const bool dynamic = dynamic_conditioning();
+    if (dynamic && (std::string(backend_->name()) != "litert" || backend_->accelerator() != "cpu"))
+        throw std::invalid_argument("Preview conditioning requires CPU LiteRT");
+    if (!dynamic && controls.get("graph_input_contract").str() != kGraphContract) {
         throw std::invalid_argument("Bundle graph contract '" + controls.get("graph_input_contract").str() +
                                     "' is not supported by this runtime (expected '" + kGraphContract + "'). Download the current model.");
     }
@@ -214,7 +221,15 @@ void Engine::validate() const {
         if (spec.is_null()) throw std::invalid_argument("Bundle component '" + name + "' is missing");
         std::vector<std::string> declared;
         for (const Json& input : spec.get("inputs").elements()) declared.push_back(input.str());
-        const std::vector<std::string> want = inputs ? *inputs : std::vector<std::string>{"text"};
+        std::vector<std::string> want = inputs ? *inputs : std::vector<std::string>{"text"};
+        if (dynamic) {
+            if (inputs == &kDurationInputs || inputs == &kVectorInputs)
+                want.insert(want.end(), kReferenceInputs.begin(), kReferenceInputs.end());
+            else if (inputs == &kVocoderInputs)
+                want.push_back("preview_speaker");
+            else if (inputs == &flow_inputs)
+                throw std::invalid_argument("Preview conditioning does not support fused flow");
+        }
         if (declared != want) throw std::invalid_argument("Bundle component '" + name + "' inputs differ from the contract");
         const Json& artifact = spec.get("artifacts").get(backend);
         if (artifact.is_null()) {
@@ -314,15 +329,35 @@ void Engine::check_cancelled() const {
 GraphOutput Engine::run(const std::string& component, const std::vector<TensorView>& inputs,
                         const std::shared_ptr<BindingScope>& scope) {
     check_cancelled();
+    std::vector<TensorView> augmented;
+    const auto* actual = &inputs;
+    if (dynamic_conditioning()) {
+        if (!dynamic_values_) throw std::invalid_argument("Preview conditioning payload required");
+        const auto& names = manifest_.get("components").get(component).get("inputs");
+        if (names.size() > inputs.size()) {
+            augmented = inputs;
+            if (names.size() == inputs.size() + 6) {
+                const bool duration = component == "duration_predictor";
+                const float* p = dynamic_values_ + (duration ? 0 : 929);
+                for (int n : {512,32,32,32,1,duration ? 320 : 640}) {
+                    augmented.push_back(view(DType::f32, n == 1 ? std::vector<int64_t>{1} : std::vector<int64_t>{1,n}, p));
+                    p += n;
+                }
+            } else if (names.size() == inputs.size() + 1) {
+                augmented.push_back(view(DType::f32,{1,384},dynamic_values_ + 2178));
+            } else throw std::invalid_argument("Unexpected preview signature");
+            actual = &augmented;
+        }
+    }
     Graph& session = graph(component);
     check_cancelled();  // graph creation may be expensive
     if (!profiling_) {
-        auto output = scope ? session.run_scoped(inputs, scope) : session.run(inputs);
+        auto output = scope ? session.run_scoped(*actual, scope) : session.run(*actual);
         check_cancelled();
         return output;
     }
     const auto start = std::chrono::steady_clock::now();
-    auto output = scope ? session.run_scoped(inputs, scope) : session.run(inputs);
+    auto output = scope ? session.run_scoped(*actual, scope) : session.run(*actual);
     const double ms = elapsed_ms(start);
     {
         std::lock_guard<std::mutex> lock(profile_mutex_);

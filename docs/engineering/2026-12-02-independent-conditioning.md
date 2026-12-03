@@ -96,3 +96,6 @@ no redundant native CTest run.
 Linked-design regression rerun: all fourteen trained voices and
 both endpoints exact, all six legacy hybrid float32 hashes and sample
 counts match the prior qualification.
+
+Continuation: private reusable graph inputs and GUI runtime reuse are
+implemented and qualified in `2026-12-02-dynamic-conditioning.md`.

@@ -118,6 +118,10 @@ public:
     void check_cancelled() const;
     // Only change/read profiling between requests, after lookahead joins.
     void prepare_graphs(const std::vector<std::string>& components);
+    bool dynamic_conditioning() const { return dynamic_conditioning_; }
+    // Borrowed only during a serialized render_rows call; lookahead joins
+    // before the owner releases the payload.
+    void set_dynamic_conditioning(const float* values) { dynamic_values_ = values; }
     void set_profiling(bool enabled);
     Json profile_snapshot();
     // Only the owner of a bounded speculative task may set/reset this; join before resetting.
@@ -159,6 +163,8 @@ private:
         std::size_t opens = 0, runs = 0;
         double open_ms = 0, run_ms = 0;
     };
+    bool dynamic_conditioning_ = false;
+    const float* dynamic_values_ = nullptr;
     bool profiling_ = false;
     std::mutex profile_mutex_;
     std::map<std::string, GraphProfile> profile_;

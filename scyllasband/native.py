@@ -391,6 +391,34 @@ class NativeScyllasBandRuntime:
                                seed=request.seed, quality=request.quality, bundle_dir=str(self.bundle_dir))
         return result
 
+    def synthesize_conditioned(self, request, values, *, alignment=False):
+        """Experimental preview-only one-shot render with an explicit float payload."""
+        values=np.array(values,dtype=np.float32,order="C",copy=True)
+        if values.shape!=(2562,) or not np.isfinite(values).all():
+            raise ValueError("Preview conditioning requires 2562 finite float32 values")
+        req,timing,_=self._request(text=request.text,voice=request.voice_id,language=request.language,
+            delivery=request.delivery,normalize=request.normalize_text,quality=request.quality,steps=request.steps,
+            sampler=request.sampler,speed=request.speed,seed=request.seed,temperature=request.temperature,
+            expand_delivery_range=request.expand_delivery_range,punctuation_pause_ms=request.punctuation_pause_ms,
+            alignment=alignment)
+        stop=threading.Event()
+        with self._operation(stop) as handle:
+            out=_Audio()
+            try:
+                try:
+                    fn=self._lib.scyllasband_synthesize_dynamic
+                except AttributeError as exc:
+                    raise RuntimeError("Native preview export requires a rebuilt native library") from exc
+                fn.argtypes=[P,c.POINTER(_Request),c.POINTER(_Timing),F,U,c.POINTER(_Audio)]
+                fn.restype=I
+                self._check(fn(handle,c.byref(req),c.byref(timing.base.base),values.ctypes.data_as(F),values.size,c.byref(out)))
+                if stop.is_set():raise NativeCancelled("Cancelled during preview")
+                metadata=json.loads(out.metadata_json)
+                metadata["implementation"]="native-preview"
+                return SynthesisResult(self._copy_audio(out),int(out.sample_rate),metadata)
+            finally:
+                self._lib.scyllasband_audio_free(c.byref(out))
+
     def warmup(self,*,voice_id=None):
         from .runtime import SynthesisRequest
         voice=voice_id or self.available_voices()[0]

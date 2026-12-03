@@ -42,6 +42,10 @@ try:
     studio.generate(False)
     assert studio.future is not None and studio.actions[0].instate(["disabled"])
     finish()
+    assert studio.preview is not None, "GUI did not retain dynamic preview runtime"
+    preview=studio.preview
+    model=preview.runtime.bundle_dir/"litert/vector_estimator.tflite"
+    model_stamp=model.stat().st_mtime_ns
     folder=studio.last_gallery
     assert folder and (folder/"index.html").is_file()
     assert DesignBook.load(folder/"design.json").blends==studio.book.blends
@@ -57,13 +61,16 @@ try:
             assert len(rt.available_voices())==15
             pcm=rt.synthesize(SynthesisRequest("Hello world.","new-silk",language="en_us",seed=5,steps=4,sampler="heun")).audio
             assert np.rint(np.clip(pcm,-1,1)*32767).astype("<i2").tobytes()==expected
+    preview.runtime.set_profiling(True)
     studio.sweep_axis.set("vocoder")
     studio.generate(True);finish()
     assert len(list(studio.last_gallery.glob("*.wav")))==7
+    assert studio.preview is preview and model.stat().st_mtime_ns==model_stamp
+    assert sum(v["opens"] for v in preview.runtime.profile_snapshot()["components"].values())==0
     rows=DesignBook.load(studio.last_gallery/"design.json").blends
     assert [b.vocoder for b in rows]==[0,.25,.5,.75,1]
     assert all(b.identity==.25 and b.prosody==.75 for b in rows)
-    print("Real Tk GUI independent compare, collection/edit, export PCM parity and vocoder-axis sweep passed")
+    print("Real Tk GUI dynamic preview reuse, static export PCM parity and vocoder-axis sweep passed")
 finally:
     studio.dirty=False
     studio.close()

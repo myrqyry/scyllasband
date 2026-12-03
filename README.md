@@ -451,3 +451,13 @@ while the others stay fixed. Existing recipe files still work; advanced
 recipes save schema 2. These are experimental model-level controls,
 not calibrated pitch/formant adjustments. See
 [the graph audit and real-model qualification](docs/engineering/2026-12-02-independent-conditioning.md).
+
+Voice Studio now uses a **reusable native preview runtime**: the first
+audition prepares a private preview-only graph export, and later
+comparisons/sweeps pass new identity, prosody and vocoder conditioning
+as float inputs instead of rebuilding the model. This requires a
+current native library with the experimental dynamic synthesis export.
+Compiled models remain resident until the designer closes, and
+unseen buckets may still require setup. Static model export remains
+unchanged and does not require the preview contract. See
+[dynamic conditioning qualification](docs/engineering/2026-12-02-dynamic-conditioning.md).

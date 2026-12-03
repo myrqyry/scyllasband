@@ -144,17 +144,20 @@ def _gallery(path, blends, spec, clips):
 <h1>Scylla Voice Studio</h1>"""+f"<p>{html.escape(spec.text)}</p><p><small>{html.escape(spec.language)} · seed {spec.seed} · {spec.steps} Heun steps · speed {spec.speed:g}</small></p><section>"+cards+"</section><p>Experimental speaker conditioning blends; compare the original parent voices before choosing a design. No network or autoplay.</p></html>",encoding="utf-8")
 
 
-def audition(bundle, library, output, blends, spec, *, threads=2):
+def audition(bundle, library, output, blends, spec, *, threads=2, preview=None):
     """Render all candidates and their parent voices in one temporary runtime.
 
-    Only audio and recipes survive; the temporary derived model is removed.
-    The finished gallery is published only after all synthesis succeeds.
+    With an explicit DynamicPreview, reuse its graphs instead of exporting
+    a temporary static bundle. The finished gallery is published only
+    after all synthesis succeeds.
     """
     from .native import NativeScyllasBandRuntime
     from .runtime import SynthesisRequest
     bundle,output=Path(bundle).resolve(strict=True),Path(output).resolve()
     if output.exists() or bundle in output.parents or output in bundle.parents:
         raise ValueError("Choose a new audition directory outside the source bundle")
+    if preview is not None and (preview.source != bundle or preview.library != Path(library).resolve(strict=True)):
+        raise ValueError("Preview source/library does not match audition")
     book=DesignBook(blends)
     if not book.blends:
         raise ValueError("Select at least one design")
@@ -167,16 +170,29 @@ def audition(bundle, library, output, blends, spec, *, threads=2):
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".scylla-audition-",dir=output.parent) as tmp:
         root=Path(tmp)
-        model=build_bundle(bundle,root/"model",book.blends)
         staged=root/"audition";staged.mkdir()
         clips=parents+[b.name for b in book.blends]
         # A / candidate(s) / B in the comparison gallery when a single
         # parent pair is used, including sweeps.
         if len(parents)==2 and all((b.a,b.b)==(parents[0],parents[1]) for b in book.blends):
             clips=[parents[0],*[b.name for b in book.blends],parents[1]]
-        with NativeScyllasBandRuntime.from_bundle(model,library=library,threads=threads) as rt:
+        def request(voice):
+            return SynthesisRequest(spec.text,voice,language=spec.language,seed=spec.seed,
+                                    steps=spec.steps,sampler="heun",speed=spec.speed)
+        if preview is None:
+            model=build_bundle(bundle,root/"model",book.blends)
+            with NativeScyllasBandRuntime.from_bundle(model,library=library,threads=threads) as rt:
+                for voice in clips:
+                    result=rt.synthesize(request(voice))
+                    _write_wav(staged/(voice+".wav"),result.audio,result.sample_rate)
+        else:
+            designs={b.name:b for b in book.blends}
             for voice in clips:
-                result=rt.synthesize(SynthesisRequest(spec.text,voice,language=spec.language,seed=spec.seed,steps=spec.steps,sampler="heun",speed=spec.speed))
+                b=designs.get(voice)
+                if b is None:
+                    pair=next(b for b in book.blends if voice in (b.a,b.b))
+                    b=Blend("preview-parent",pair.a,pair.b,float(voice==pair.b))
+                result=preview.render(b,request(b.a))
                 _write_wav(staged/(voice+".wav"),result.audio,result.sample_rate)
         book.save(staged/"design.json")
         (staged/"preview.json").write_text(json.dumps(asdict(spec),indent=2)+"\n",encoding="utf-8")

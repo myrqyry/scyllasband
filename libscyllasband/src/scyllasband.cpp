@@ -477,11 +477,17 @@ static std::vector<SpeechRecord> group_rows(const ScyllasBandRequest* request) {
 
 // Shared implementation for structured records and group markup; callers hold no lock.
 static void render_rows(ScyllasBandRuntime* runtime, const std::vector<SpeechRecord>& rows,
-                        SynthesisOptions options, uint64_t generation, ScyllasBandAudio* out_audio) {
+                        SynthesisOptions options, uint64_t generation, ScyllasBandAudio* out_audio, const float* dynamic_values = nullptr) {
     std::lock_guard<std::mutex> lock(runtime->mutex);
     Engine& engine = *runtime->engine;
     engine.begin_request(generation);
     options.pipeline = runtime->pipeline;
+    require(engine.dynamic_conditioning() == (dynamic_values != nullptr), "Preview conditioning payload does not match runtime");
+    struct ScopedConditioning {
+        Engine& engine;
+        ~ScopedConditioning() { engine.set_dynamic_conditioning(nullptr); }
+    } clear{engine};
+    engine.set_dynamic_conditioning(dynamic_values);
     const auto plan = plan_records(engine, rows, options.normalize);
     std::vector<float> samples;
     auto metadata = synthesize_plan_stream(engine, plan, options, [&](const StreamEvent& event) {
@@ -523,6 +529,23 @@ static void stream_rows(ScyllasBandRuntime* runtime, const std::vector<SpeechRec
         out.sample_rate = engine.sample_rate();
         return callback(&out, user_data) == 0;
     }, test_noise(runtime));
+}
+
+ScyllasBandStatus scyllasband_synthesize_dynamic(ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
+    const ScyllasBandTiming* timing, const float* values, uint32_t count, ScyllasBandAudio* out_audio) {
+    return guarded([&] {
+        require(runtime && out_audio, "runtime and out_audio are required");
+        *out_audio = ScyllasBandAudio{};
+        require(values && count == 2562, "Preview conditioning requires 2562 floats");
+        const std::vector<float> owned(values, values + count);
+        require(std::all_of(owned.begin(), owned.end(), [](float v) { return std::isfinite(v); }), "Nonfinite preview conditioning");
+        const auto generation = runtime->engine->cancel_generation();
+        auto options = options_from(request);
+        apply_timing(options, timing);
+        const std::vector<SpeechRecord> rows{{options.text, options.voice, options.language,
+            options.has_delivery ? std::optional<std::string>(options.delivery_spec) : std::nullopt}};
+        render_rows(runtime, rows, options, generation, out_audio, owned.data());
+    });
 }
 
 ScyllasBandStatus scyllasband_synthesize_records(ScyllasBandRuntime* runtime, const ScyllasBandRecord* records,

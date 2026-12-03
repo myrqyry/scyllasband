@@ -652,3 +652,19 @@ python -m scyllasband.voice_blend --bundle /path/to/14-voice-v2/litert \
 The output directory must not exist. Use the output bundle explicitly;
 the source is not modified. See
 [engineering qualification](../docs/engineering/2026-12-02-voice-design.md).
+
+### Experimental reusable voice preview
+
+The pinned 14-voice LiteRT source can be converted locally to a
+preview-only graph contract by `scyllasband.dynamic_conditioning`.
+Use `DynamicPreview` from Python with a new private output directory
+and a current native library. It computes the same speaker-conditioning
+rows as static export and passes 2562 float32 values via the additive
+`scyllasband_synthesize_dynamic` one-shot C ABI. The preview contract
+requires those values; ordinary static bundles reject the dynamic API.
+The native runtime copies/validates the payload and scopes it to
+one serialized synthesis. See the header for layout. This is an
+experimental CPU LiteRT graph contract, not general speaker cloning,
+streaming or an ordinary deployment bundle. Close the preview before
+removing its files. Static export remains the supported portable
+voice-design output.

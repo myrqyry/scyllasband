@@ -251,6 +251,15 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_stream_with_timing(Scyl
    pause_samples and exclusive sample_end. No ABI layout changes. */
 SCYLLASBAND_API ScyllasBandStatus scyllasband_plan_records_json(ScyllasBandRuntime* runtime,
     const ScyllasBandRecord* records, uint32_t count, int32_t normalize_text, char** out_json);
+/* Experimental one-shot preview-only graph contract. Values: duration
+   identity[512], baseline[32], delta[32], mask[32], confidence[1],
+   speaker[320]; same reference layout + speaker[640] for estimator;
+   vocoder speaker[384]. All float32, 2562 values total. Copied at entry.
+   Never accepted on an ordinary bundle. Caller supplies qualified rows. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_dynamic(
+    ScyllasBandRuntime* runtime, const ScyllasBandRequest* request,
+    const ScyllasBandTiming* timing, const float* values, uint32_t count, ScyllasBandAudio* out_audio);
+
 SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records(ScyllasBandRuntime* runtime,
     const ScyllasBandRecord* records, uint32_t count, const ScyllasBandRequest* common,
     const ScyllasBandTiming* timing, double inter_chain_pause_ms, ScyllasBandAudio* out_audio);

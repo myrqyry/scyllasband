@@ -25,6 +25,8 @@ class Studio:
         self.serial=0
         self.future=None
         self.last_gallery=None
+        self.preview=None
+        self.preview_root=None
         self.dirty=False
         root.title("Scylla Voice Studio")
         root.minsize(820,700)
@@ -224,6 +226,20 @@ class Studio:
                 if self.last_gallery is None:self.open_gallery.state(["disabled"])
         self.root.after(100,poll)
 
+    def _preview_audition(self,target,blends,spec):
+        # This method runs on the single Studio worker. Reuse its native
+        # sessions across auditions; close before deleting preview files.
+        if self.preview is None:
+            from .dynamic_conditioning import DynamicPreview
+            owner=tempfile.TemporaryDirectory(prefix="preview-",dir=self.session.name)
+            try:
+                self.preview=DynamicPreview(self.bundle,self.library,Path(owner.name)/"model",threads=self.threads)
+            except BaseException:
+                owner.cleanup()
+                raise
+            self.preview_root=owner
+        return audition(self.bundle,self.library,target,blends,spec,threads=self.threads,preview=self.preview)
+
     def generate(self,is_sweep):
         try:
             design=self.design();spec=self.preview_spec()
@@ -235,7 +251,7 @@ class Studio:
             self.last_gallery=path
             self.status.set(f"Audition ready: {len(blends)} blend(s), plus both original parents. Open latest audition to listen.")
         self.start("Generating local speech; the window remains responsive…",
-            lambda:audition(self.bundle,self.library,target,blends,spec,threads=self.threads),done)
+            lambda:self._preview_audition(target,blends,spec),done)
 
     def browse_gallery(self):
         if self.last_gallery is not None:webbrowser.open((self.last_gallery/"index.html").as_uri())
@@ -264,7 +280,12 @@ class Studio:
         if self.future is not None:
             self.status.set("Finish the current local operation before closing.");return
         if self.dirty and not messagebox.askyesno("Close without saving?","Discard the unsaved voice collection?",parent=self.root):return
+        if self.preview is not None:
+            self.executor.submit(self.preview.close).result()
+            self.preview=None
         self.executor.shutdown(wait=True)
+        if self.preview_root is not None:
+            self.preview_root.cleanup()
         self.session.cleanup()
         self.root.destroy()
 
