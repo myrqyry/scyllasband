@@ -203,3 +203,36 @@ the acoustic contrast order still helps compare the selected clips.
 The guidance is a recipe-space similarity heuristic, not a learned
 naturalness score or a guarantee of your taste. See
 [algorithm and qualification](engineering/2026-12-03-voice-preferences.md).
+
+## Expressive audition styles
+
+Use **Expression** beside Speed to select Neutral, Soft, Assertive,
+Warm, Bright, Lower pitch or Higher pitch. Edit the four native
+delivery sliders or optional audio effects. Pitch uses semitones
+(-4 to +4); weight, resonance and air are spectral EQ (-6 to +6 dB).
+Effects require local FFmpeg; pitch additionally requires its Rubber
+Band filter. Neutral and model delivery alone need no FFmpeg.
+Air is not breath simulation, and the EQ is not learned formant control.
+Save/open a separate style JSON file to retain settings. All clips
+in the audition use the same style; the saved preview metadata
+records it. Rate custom voices with Neutral to avoid confusing
+speaker-conditioning feedback with delivery/effect preferences.
+
+Headless audition accepts `--style STYLE.json`. A static export
+contains speaker conditioning only, not a baked effect or default
+delivery. To reproduce a styled render programmatically, load the
+style and pass its delivery to the ordinary synthesis request,
+then apply its optional audio effects:
+
+```python
+from scyllasband import SynthesisRequest
+from scyllasband.voice_style import load_style, apply_style
+
+style = load_style("style.json")
+result = runtime.synthesize(SynthesisRequest(
+    "Hello there.", "silk", language="en_us", seed=5,
+    steps=4, sampler="heun", delivery=style.delivery()))
+audio = apply_style(result.audio, result.sample_rate, style)
+```
+
+See [real-model measurements and limits](engineering/2026-12-03-expressive-styles.md).

@@ -131,7 +131,7 @@ in the [Voice Studio guide](voice-studio.md) and CTest above.
 default local LiteRT bundle; select the native library by environment
 for the native service variant.
 
-At the last implementation checkpoint: 128 Python cases (127 passed,
+At the last implementation checkpoint: 131 Python cases (130 passed,
 one skip); 23 native CTest suites passed after dynamic conditioning.
 Studio and TCP checks exercise real inference, not just fixtures.
 See [engineering evidence](engineering/README.md) for exact scope.

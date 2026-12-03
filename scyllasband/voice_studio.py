@@ -18,6 +18,8 @@ import numpy as np
 
 from .voice_blend import Blend, Mixture, parents_of, parent_weights, validate_parents, recipe_schema, VOICES, MANIFEST_SHA, AXES, _sha, build_bundle, blend_record, conditioning_weight
 
+from .voice_style import VoiceStyle, apply_style, load_style
+
 
 def common_languages(voices, a, b):
     if a not in voices or b not in voices or a == b:
@@ -130,8 +132,10 @@ class PreviewSpec:
     seed: int=5
     steps: int=4
     speed: float=1.0
+    style: VoiceStyle=VoiceStyle()
 
     def validate(self, languages):
+        if not isinstance(self.style,VoiceStyle):raise ValueError("Invalid audition style")
         if not isinstance(self.text,str) or not self.text.strip() or len(self.text)>500 or "\0" in self.text:
             raise ValueError("Enter 1–500 characters of speech")
         if self.language not in languages:
@@ -170,9 +174,9 @@ def render_preview_clip(preview,blend,spec,path,*,cache=None):
         Path(path).write_bytes(data)
         return False
     request=SynthesisRequest(spec.text,blend.a,language=spec.language,seed=spec.seed,
-                             steps=spec.steps,sampler="heun",speed=spec.speed)
+                             steps=spec.steps,sampler="heun",speed=spec.speed,delivery=spec.style.delivery())
     result=preview.render(blend,request)
-    _write_wav(path,result.audio,result.sample_rate)
+    _write_wav(path,apply_style(result.audio,result.sample_rate,spec.style),result.sample_rate)
     if cache is not None:
         cache.put(key,Path(path).read_bytes())
     return True
@@ -189,11 +193,12 @@ def _gallery(path, blends, spec, clips, metrics=None):
         return (f'<article><h2>{html.escape(voice)}</h2><p>{html.escape(description)}</p>'
                 +summary+f'<audio controls preload="none" src="{voice}.wav"></audio></article>')
     desc={b.name:describe_blend(b) for b in blends}
+    style_note=html.escape(", ".join(f"{k}={v:g}" for k,v in asdict(spec.style).items()))
     cards="".join(card(v,desc.get(v,"Original trained voice")) for v in clips)
     path.write_text("""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Scylla Voice Studio</title>
 <style>body{background:#181b20;color:#e7e9ee;font:16px system-ui,sans-serif;max-width:1000px;margin:36px auto;padding:0 20px}h1{font-size:32px}h2{font-size:18px;margin:0}p{line-height:1.5;color:#b7c0d0}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px}article{background:#242932;padding:18px;border:1px solid #394151;border-radius:14px}audio{width:100%}small{color:#b7c0d0}</style>
-<h1>Scylla Voice Studio</h1>"""+f"<p>{html.escape(spec.text)}</p><p><small>{html.escape(spec.language)} · seed {spec.seed} · {spec.steps} Heun steps · speed {spec.speed:g}</small></p><section>"+cards+"</section><p>Experimental speaker conditioning blends; compare the original parent voices before choosing a design. Acoustic estimates describe these recordings, not voice quality. No network or autoplay.</p></html>",encoding="utf-8")
+<h1>Scylla Voice Studio</h1>"""+f"<p>{html.escape(spec.text)}</p><p><small>{html.escape(spec.language)} · seed {spec.seed} · {spec.steps} Heun steps · speed {spec.speed:g}</small></p><p><small>Audition style: {style_note}. Audio effects are not embedded in exported models.</small></p><section>"+cards+"</section><p>Experimental speaker conditioning blends; compare the original parent voices before choosing a design. Acoustic estimates describe these recordings, not voice quality. No network or autoplay.</p></html>",encoding="utf-8")
 
 
 def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, cache=None, contrast=False):
@@ -230,13 +235,13 @@ def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, 
             clips=[parents[0],*[b.name for b in book.blends],parents[1]]
         def request(voice):
             return SynthesisRequest(spec.text,voice,language=spec.language,seed=spec.seed,
-                                    steps=spec.steps,sampler="heun",speed=spec.speed)
+                                    steps=spec.steps,sampler="heun",speed=spec.speed,delivery=spec.style.delivery())
         if preview is None:
             model=build_bundle(bundle,root/"model",book.blends)
             with NativeScyllasBandRuntime.from_bundle(model,library=library,threads=threads) as rt:
                 for voice in clips:
                     result=rt.synthesize(request(voice))
-                    _write_wav(staged/(voice+".wav"),result.audio,result.sample_rate)
+                    _write_wav(staged/(voice+".wav"),apply_style(result.audio,result.sample_rate,spec.style),result.sample_rate)
         else:
             designs={b.name:b for b in book.blends}
             for voice in clips:
@@ -281,6 +286,7 @@ def main(argv=None):
             q.add_argument("--seed",type=int,default=5)
             q.add_argument("--steps",type=int,default=4)
             q.add_argument("--speed",type=float,default=1.)
+            q.add_argument("--style",type=Path,help="Optional saved audition style JSON")
     a=p.parse_args(argv)
     try:
         if a.command=="gui":
@@ -291,7 +297,7 @@ def main(argv=None):
             if a.command=="export":
                 print(build_bundle(a.bundle,a.output,book.blends))
             else:
-                print(audition(a.bundle,a.library,a.output,book.blends,PreviewSpec(a.text,a.language,a.seed,a.steps,a.speed),threads=a.threads))
+                print(audition(a.bundle,a.library,a.output,book.blends,PreviewSpec(a.text,a.language,a.seed,a.steps,a.speed,load_style(a.style) if a.style else VoiceStyle()),threads=a.threads))
     except (OSError,ValueError,RuntimeError,ImportError) as exc:
         p.error(str(exc))
 

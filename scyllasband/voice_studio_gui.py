@@ -13,6 +13,7 @@ from .voice_blend import Blend, Mixture, AXES, build_bundle, conditioning_weight
 from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep, describe_blend, render_preview_clip, mixture_languages
 from .studio_preview import ClipCache, LatestPreview, LocalPlayback
 from .voice_preferences import PreferenceProfile
+from .voice_style import VoiceStyle, STYLE_PRESETS
 
 
 class Studio:
@@ -33,6 +34,8 @@ class Studio:
         self.preferences=PreferenceProfile()
         self.preferences_dirty=False
         self.last_locale=None
+        self.style=VoiceStyle()
+        self.last_style=VoiceStyle()
         self.preview=None
         self.preview_root=None
         self.dirty=False
@@ -106,13 +109,19 @@ class Studio:
         field(6,"Language",self.locale)
         field(7,"Seed",ttk.Entry(editor,textvariable=self.seed))
         field(8,"Heun steps",ttk.Spinbox(editor,from_=1,to=16,textvariable=self.steps))
-        field(9,"Speed",ttk.Entry(editor,textvariable=self.speed))
+        speed_row=ttk.Frame(editor)
+        speed_row.columnconfigure(0,weight=1)
+        ttk.Entry(speed_row,textvariable=self.speed,width=7).grid(row=0,column=0,sticky="ew",padx=(0,6))
+        self.style_label=tk.StringVar(value="Expression: Neutral")
+        self.style_button=ttk.Button(speed_row,textvariable=self.style_label,command=self.open_style)
+        self.style_button.grid(row=0,column=1,sticky="ew")
+        field(9,"Speed",speed_row)
         ttk.Label(editor,text="Audition text").grid(row=10,column=0,columnspan=2,sticky="w",pady=(8,3))
         self.text=tk.Text(editor,height=4,wrap="word",font=("Sans",11),background="#292f3b",foreground="#e5e9f2",insertbackground="#e5e9f2",relief="flat",padx=8,pady=8)
         self.text.insert("1.0","Hello there. I have something wonderful to tell you.")
         self.text.grid(row=11,column=0,columnspan=2,sticky="nsew")
         editor.rowconfigure(11,weight=1)
-        self.actions=[]
+        self.actions=[self.style_button]
         def button(parent,label,fn,**grid):
             b=ttk.Button(parent,text=label,command=fn);b.grid(**grid);self.actions.append(b);return b
         button(editor,"Compare A / Blend / B",lambda:self.generate(False),row=12,column=0,columnspan=2,sticky="ew",pady=(10,3))
@@ -201,8 +210,21 @@ class Studio:
         common_languages(self.voices,result.a,result.b)
         return result
 
+    def set_style(self,style):
+        if not isinstance(style,VoiceStyle):raise ValueError("Invalid style")
+        self.invalidate_quick()
+        self.style=style
+        name=next((k for k,v in STYLE_PRESETS.items() if v==style),"Custom")
+        self.style_label.set("Expression: "+name)
+
+    def open_style(self):
+        from .style_gui import StyleEditor
+        self.invalidate_quick()
+        result=StyleEditor(self.root,self.style).show()
+        if result is not None:self.set_style(result)
+
     def preview_spec(self):
-        spec=PreviewSpec(self.text.get("1.0","end-1c"),self.language.get(),int(self.seed.get()),int(self.steps.get()),float(self.speed.get()))
+        spec=PreviewSpec(self.text.get("1.0","end-1c"),self.language.get(),int(self.seed.get()),int(self.steps.get()),float(self.speed.get()),self.style)
         spec.validate(common_languages(self.voices,self.a.get(),self.b.get()))
         return spec
 
@@ -395,6 +417,7 @@ class Studio:
         design=self.last_designs.get(self.clip_choice.get())
         if design is None or self.last_locale is None:
             raise ValueError("Select a custom audition candidate first")
+        if self.last_style!=VoiceStyle():raise ValueError("Rate a Neutral audition to isolate speaker conditioning")
         self.preferences.rate(design,self.last_locale,value)
         self.preferences_dirty=True
 
@@ -432,7 +455,7 @@ class Studio:
         self.store_design(b)
 
     def spec_for_locale(self,locale):
-        return PreviewSpec(self.text.get("1.0","end-1c"),locale,int(self.seed.get()),int(self.steps.get()),float(self.speed.get()))
+        return PreviewSpec(self.text.get("1.0","end-1c"),locale,int(self.seed.get()),int(self.steps.get()),float(self.speed.get()),self.style)
 
     def open_mixture(self,initial=None):
         from .mixture_gui import MixtureEditor
@@ -470,6 +493,7 @@ class Studio:
             self.last_gallery=path
             self.last_designs={b.name:b for b in blends}
             self.last_locale=spec.language
+            self.last_style=spec.style
             report=json.loads((path/"acoustics.json").read_text())
             self.last_metrics=report["clips"]
             self.clip_combo.configure(values=report["clip_order"])
@@ -496,7 +520,7 @@ class Studio:
         blends=self.book.blends
         if not blends:self.status.set("Add designs to the collection first.");return
         self.start("Building a separate voice bundle…",lambda:build_bundle(self.bundle,Path(target),blends),
-            lambda p:self.status.set(f"Exported {14+len(blends)} voices: {p}"))
+            lambda p:self.status.set(f"Exported {14+len(blends)} voices (conditioning only): {p}"))
 
     def export_dialog(self):
         target=filedialog.asksaveasfilename(parent=self.root,title="New bundle directory",initialfile="litert-voice-design")

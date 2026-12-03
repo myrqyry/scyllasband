@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from .voice_preferences import PreferenceProfile
+from .voice_style import VoiceStyle
 
 
 class PreferenceEditor:
@@ -39,7 +40,9 @@ class PreferenceEditor:
         count=len(s.preferences.entries)
         self.info.set(f"{b.name} · {s.last_locale} · {label}" if b else "Select a custom audition candidate to rate")
         self.info.set(self.info.get()+f"\n{count} recorded ratings"+(" · unsaved" if s.preferences_dirty else ""))
-        for button in self.ratings:button.state(["!disabled" if b else "disabled"])
+        neutral=s.last_style==VoiceStyle()
+        if b and not neutral:self.info.set(self.info.get()+"\nRate a Neutral audition to isolate the voice design.")
+        for button in self.ratings:button.state(["!disabled" if b and neutral else "disabled"])
         self.rows=s.preferences.entries
         self.listbox.delete(0,"end")
         for e in self.rows:

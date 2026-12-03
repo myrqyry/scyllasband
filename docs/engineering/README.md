@@ -44,6 +44,8 @@ Chronological qualification notes, design decisions, and measured limitations. H
 
 - [Explicit preferences and guided discovery](2026-12-03-voice-preferences.md)
 
+- [Expressive audition styles](2026-12-03-expressive-styles.md)
+
 ## Raw measurements
 
 - [CPU LiteRT benchmark](benchmarks/2026-12-02-cpu-litert.json)

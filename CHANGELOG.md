@@ -78,3 +78,11 @@ See [integration guide](docs/integration.md) and
   opt-in guided recipe selection with a reserved exploration quota.
 - Real GUI profile roundtrip, guided audition and static export parity;
   127 Python tests passed, one existing skip.
+
+### Follow-up: expressive audition styles
+- Native supported delivery presets plus explicitly separate local
+  pitch shifting and spectral EQ; portable style JSON and style-aware
+  audition cache. Static export remains conditioning-only.
+- Real-model pitch direction, EQ, neutral parity and combined
+  static-plus-DSP parity qualified. 130 Python tests passed, one
+  existing skip.
