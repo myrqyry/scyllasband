@@ -42,6 +42,8 @@ Chronological qualification notes, design decisions, and measured limitations. H
 
 - [Acoustic voice exploration](2026-12-03-voice-explorer.md)
 
+- [Explicit preferences and guided discovery](2026-12-03-voice-preferences.md)
+
 ## Raw measurements
 
 - [CPU LiteRT benchmark](benchmarks/2026-12-02-cpu-litert.json)

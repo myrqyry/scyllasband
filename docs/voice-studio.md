@@ -182,3 +182,24 @@ Measurements are estimates of the rendered passage, not speaker
 recognition or intelligibility tests. Compare the same text, locale,
 seed, steps and speed. See
 [measurement method and qualification](engineering/2026-12-03-voice-explorer.md).
+
+## Preference profiles and guided discovery
+
+Select a custom audition clip and open **Voice preferences…**. Mark
+Like or Reject, or clear its rating. Review/remove previous ratings in
+the dialog. Save a profile to a new JSON file to reuse feedback across
+sessions; reopen it in a later session. Listening or collecting a voice
+does not implicitly rate it. Profiles store explicit recipe feedback
+by locale, not audio or audition text. They are local and portable
+between copies of the same qualified source model.
+
+In **Discover voices…**, enable **Use profile likes / rejects**.
+Discovery samples a larger pool of recipes, favors mixtures near
+liked conditioning and away from rejected conditioning, and keeps
+some unbiased exploration. Same-locale feedback only; without relevant
+feedback normal seeded discovery is unchanged. It does not change
+synthesis parameters or the sound of a rated voice. After rendering,
+the acoustic contrast order still helps compare the selected clips.
+The guidance is a recipe-space similarity heuristic, not a learned
+naturalness score or a guarantee of your taste. See
+[algorithm and qualification](engineering/2026-12-03-voice-preferences.md).

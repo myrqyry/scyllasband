@@ -12,6 +12,7 @@ import webbrowser
 from .voice_blend import Blend, Mixture, AXES, build_bundle, conditioning_weight
 from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep, describe_blend, render_preview_clip, mixture_languages
 from .studio_preview import ClipCache, LatestPreview, LocalPlayback
+from .voice_preferences import PreferenceProfile
 
 
 class Studio:
@@ -29,6 +30,9 @@ class Studio:
         self.last_gallery=None
         self.last_designs={}
         self.last_metrics={}
+        self.preferences=PreferenceProfile()
+        self.preferences_dirty=False
+        self.last_locale=None
         self.preview=None
         self.preview_root=None
         self.dirty=False
@@ -150,6 +154,7 @@ class Studio:
         self.metric_status=tk.StringVar(value="Acoustic estimates appear after audition.")
         ttk.Label(book,textvariable=self.metric_status,wraplength=250).grid(row=9,column=0,columnspan=2,sticky="ew",pady=4)
         button(book,"Explore selected favorite…",self.open_variations,row=10,column=0,columnspan=2,sticky="ew",pady=3)
+        button(book,"Voice preferences…",self.open_preferences,row=11,column=0,columnspan=2,sticky="ew",pady=3)
         self.clip_choice.trace_add("write",lambda *_:self.update_clip_metrics())
         # Invalidate playback when its inputs change; never autoplay
         # text edits or settings edits. Slider changes are opt-in.
@@ -386,6 +391,26 @@ class Studio:
         centroid=f'{m["centroid_hz"]:.0f} Hz' if m["centroid_hz"] is not None else "unavailable"
         self.metric_status.set(f'Pitch ~{pitch} · centroid {centroid}\n{m["duration_s"]:.2f} s · voiced {m["voiced_fraction"]:.0%}\nDescriptive, not a quality score')
 
+    def rate_selected(self,value):
+        design=self.last_designs.get(self.clip_choice.get())
+        if design is None or self.last_locale is None:
+            raise ValueError("Select a custom audition candidate first")
+        self.preferences.rate(design,self.last_locale,value)
+        self.preferences_dirty=True
+
+    def save_preferences(self,path):
+        self.preferences.save(path)
+        self.preferences_dirty=False
+
+    def load_preferences(self,path):
+        self.preferences=PreferenceProfile.load(path)
+        self.preferences_dirty=False
+
+    def open_preferences(self):
+        self.invalidate_quick()
+        from .preference_gui import PreferenceEditor
+        PreferenceEditor(self).show()
+
     def open_variations(self):
         from .mixture_gui import VariationEditor
         selected=self.listbox.curselection()
@@ -422,7 +447,7 @@ class Studio:
     def open_discovery(self):
         from .mixture_gui import DiscoveryEditor
         self.invalidate_quick()
-        result=DiscoveryEditor(self.root,self.voices,self.language.get()).show()
+        result=DiscoveryEditor(self.root,self.voices,self.language.get(),self.preferences).show()
         if result is None:return
         locale,rows=result
         try:self.generate_designs(rows,self.spec_for_locale(locale),contrast=True)
@@ -444,6 +469,7 @@ class Studio:
         def done(path):
             self.last_gallery=path
             self.last_designs={b.name:b for b in blends}
+            self.last_locale=spec.language
             report=json.loads((path/"acoustics.json").read_text())
             self.last_metrics=report["clips"]
             self.clip_combo.configure(values=report["clip_order"])
@@ -480,6 +506,7 @@ class Studio:
         if self.future is not None:
             self.status.set("Finish the current local operation before closing.");return
         if self.dirty and not messagebox.askyesno("Close without saving?","Discard the unsaved voice collection?",parent=self.root):return
+        if self.preferences_dirty and not messagebox.askyesno("Close without saving ratings?","Discard unsaved voice feedback?",parent=self.root):return
         self.stop_playback()
         if self.preview is not None:
             self.executor.submit(self.preview.close).result()

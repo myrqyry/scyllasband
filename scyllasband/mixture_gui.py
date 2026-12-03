@@ -95,7 +95,7 @@ class MixtureEditor:
 
 
 class DiscoveryEditor:
-    def __init__(self,root,voices,language):
+    def __init__(self,root,voices,language,profile=None):
         self.voices=voices
         self.result=None
         self.window=tk.Toplevel(root);self.window.title("Discover voices");self.window.transient(root)
@@ -105,6 +105,8 @@ class DiscoveryEditor:
         self.parents=tk.StringVar(value="3")
         self.seed=tk.StringVar(value="5")
         self.mode=tk.StringVar(value="Exploratory")
+        self.profile=profile
+        self.guided=tk.BooleanVar(value=False)
         self.error=tk.StringVar()
         fields=[("Language",ttk.Combobox(frame,textvariable=self.language,values=sorted({l for v in voices.values() for l in v["languages"]}),state="readonly")),
                 ("Candidates",ttk.Spinbox(frame,textvariable=self.count,from_=1,to=12)),
@@ -116,12 +118,19 @@ class DiscoveryEditor:
             widget.grid(row=i,column=1,sticky="ew",pady=5)
         ttk.Label(frame,text="Sample convex mixtures, then listen and save your favorites. The seed reproduces the same candidate recipes.",wraplength=350).grid(row=5,column=0,columnspan=2,pady=10)
         ttk.Label(frame,textvariable=self.error,wraplength=350).grid(row=6,column=0,columnspan=2)
-        ttk.Button(frame,text="Generate auditions",command=self.accept).grid(row=7,column=0,columnspan=2,sticky="ew")
+        ttk.Checkbutton(frame,text="Use profile likes / rejects",variable=self.guided,
+                        state="normal" if profile and profile.entries else "disabled").grid(row=7,column=0,columnspan=2,sticky="w")
+        ttk.Button(frame,text="Generate auditions",command=self.accept).grid(row=8,column=0,columnspan=2,sticky="ew")
 
     def accept(self):
         try:
             locale=self.language.get()
-            rows=discover_voices(self.voices,locale,count=int(self.count.get()),parent_count=int(self.parents.get()),seed=int(self.seed.get()),alpha={"Familiar":.25,"Exploratory":1,"Balanced":4}[self.mode.get()])
+            opts=dict(count=int(self.count.get()),parent_count=int(self.parents.get()),seed=int(self.seed.get()),alpha={"Familiar":.25,"Exploratory":1,"Balanced":4}[self.mode.get()])
+            if self.guided.get() and self.profile is not None:
+                from .voice_preferences import guided_discovery
+                rows=guided_discovery(self.voices,locale,self.profile,**opts)
+            else:
+                rows=discover_voices(self.voices,locale,**opts)
             self.result=(locale,rows)
         except (ValueError,tk.TclError) as exc:self.error.set(str(exc));return
         self.window.destroy()

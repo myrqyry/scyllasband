@@ -72,3 +72,9 @@ See [integration guide](docs/integration.md) and
 - Seeded bounded variations around saved or auditioned designs.
 - Real-model GUI discovery/variation and export parity; 123 Python
   tests passed, one existing skip.
+
+### Follow-up: explicit preference profiles
+- Portable locale-specific like/reject feedback, review and removal,
+  opt-in guided recipe selection with a reserved exploration quota.
+- Real GUI profile roundtrip, guided audition and static export parity;
+  127 Python tests passed, one existing skip.

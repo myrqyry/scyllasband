@@ -266,7 +266,7 @@ Upstream release checks include export parity against PyTorch, end-to-end compar
 
 Known limitations include occasional pronunciation errors, occasional roughness on fast, wide pitch movements in some voices, and limited strong anger or sadness. No arbitrary-speaker cloning is provided.
 
-See [the model card](MODEL_CARD.md) for the official model contract. Branch-specific verification includes 23 native CTest suites and 124 Python unittest cases (123 passed, one existing skip) at the latest implementation checkpoint; real model, physical Android, TCP service and Xvfb Studio qualification are documented in [the engineering index](docs/engineering/README.md). Apple wrapper additions are source-only until compiled against an Apple SDK. No claim of complete cross-platform qualification.
+See [the model card](MODEL_CARD.md) for the official model contract. Branch-specific verification includes 23 native CTest suites and 128 Python unittest cases (127 passed, one existing skip) at the latest implementation checkpoint; real model, physical Android, TCP service and Xvfb Studio qualification are documented in [the engineering index](docs/engineering/README.md). Apple wrapper additions are source-only until compiled against an Apple SDK. No claim of complete cross-platform qualification.
 
 ## Repository structure
 
@@ -492,3 +492,7 @@ contrast-first discovery listening order, and seeded variations around
 a selected favorite. It does not claim automatic quality ranking or
 learned preference prediction. See the
 [explorer workflow](docs/voice-studio.md#explore-favorites-and-compare-acoustics).
+
+Opt-in [preference profiles](docs/voice-studio.md#preference-profiles-and-guided-discovery)
+use explicit like/reject feedback to guide local recipe discovery while
+retaining unbiased exploration. No implicit listening telemetry.
