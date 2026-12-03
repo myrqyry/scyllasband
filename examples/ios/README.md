@@ -205,3 +205,7 @@ try runtime.synthesizeRequest(request, chunkStarted: { index, count, text in
 issued at their next model call, and the call then throws
 `SBScyllasBandErrorCancelled`. See [ScyllasBandKit](../../libscyllasband/apple/README.md)
 for the full API.
+
+## Detailed native wrapper additions
+
+See [ScyllasBandKit detailed metadata and dialogue](../../libscyllasband/apple/README.md#detailed-request-metadata-and-dialogue). The additive timing, alignment, and animation wrapper source requires Apple SDK/device qualification; the existing sample playback path is unchanged.

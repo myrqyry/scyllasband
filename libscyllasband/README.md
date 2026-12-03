@@ -81,12 +81,16 @@ scyllasband_runtime_destroy(runtime);
 | `scyllasband_runtime_create` / `_destroy` | Load a bundle; reuse one runtime for every request. |
 | `scyllasband_runtime_create_with_model_regions` | Linux/Android LiteRT: load model byte ranges from uncompressed APK/file regions. |
 | `scyllasband_runtime_set_pipeline` | Opt into one-target flow/vocoder overlap on Linux x86-64 LiteRT CPU. |
+| `scyllasband_runtime_create_with_cache` | Explicit private persistent packed-weight cache (qualified Linux CPU LiteRT). |
+| `scyllasband_runtime_prepare_graphs` | Open selected CPU LiteRT graphs without inference. |
+| `scyllasband_runtime_set_profiling` / `_profile_json` | Opt-in graph open/run counters and timings. |
 | `scyllasband_voices_json` | Backend, sample rate, release and voices with their languages. |
 | `scyllasband_warmup` | Load the graphs a short sentence needs before interactive use. |
 | `scyllasband_plan_json` | The normalized sentence plan for a request, without synthesizing. |
 | `scyllasband_synthesize` | One waveform plus JSON metadata (phones, durations, buckets, timings). |
 | `scyllasband_synthesize_stream` | Plan, sentence-started, audio and done events, one sentence at a time. |
-| `scyllasband_cancel` | Stop requests already issued on the runtime, from any thread. |
+| `scyllasband_cancel` | Request cooperative cancellation of issued requests, from any thread. |
+| `scyllasband_synthesize_dynamic` | Experimental preview-only explicit conditioning inputs; ordinary bundles reject this entry point. |
 
 Request fields:
 
@@ -421,6 +425,8 @@ more cores and memory than serial execution. Test on the intended device.
 
 
 ## Build
+
+Run the commands below from `libscyllasband/`, or see the [repository-root Linux build and smoke test](../docs/integration.md#build-and-smoke-test-a-native-linux-library).
 
 The LiteRT C headers (2.2.0) and ONNX Runtime headers (1.30.0) are staged under `third_party/`. Shared
 libraries go under `third_party/<sdk>/lib/<platform>/` (`linux-x86_64`, `android-arm64`, `ios-arm64`, …) and
