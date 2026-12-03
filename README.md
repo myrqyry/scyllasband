@@ -421,3 +421,24 @@ PCM hashes within the same implementation. Graph call durations
 include backend handling and may overlap with native pipeline enabled.
 
 See [the measured baseline](docs/engineering/2026-12-02-benchmark-profiling.md).
+
+### Offline Voice Studio
+
+Design experimental speaker identities interactively from the qualified
+14-voice v2-20261020 LiteRT source. Choose two trained voices and a
+blend ratio, audition the result against both parents, sweep five
+ratios, save compact JSON recipes, and export a separate bundle.
+No live model replacement, waveform mixing, server or network.
+
+```bash
+python -m scyllasband.voice_studio --bundle PATH_TO_14_VOICE_LITERT \\
+  --library PATH_TO_NATIVE_LIBRARY gui
+```
+
+Requires an existing Tk-capable Python environment, NumPy/LiteRT and
+the qualified native shared library. Linux CPU tested. Audition uses
+temporary derived model files and creates actual WAVs for an offline
+browser gallery. Save the gallery before closing the designer if you
+want to retain it. Recipe/export destinations must be new. Headless
+`audition` and `export` subcommands are available; see
+[Voice Studio workflow and qualification](docs/engineering/2026-12-02-voice-studio.md).

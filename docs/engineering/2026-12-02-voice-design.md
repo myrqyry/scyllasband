@@ -105,3 +105,7 @@ qualification only. No perceptual listening score, speaker recognition
 evaluation, arbitrary voice-clone training, GPU/mobile or other
 export revision claims. No production installation, model replacement,
 distribution or push. User should audition before choosing a live voice.
+
+Continuation: the standalone Voice Studio workflow, recipe files,
+A/B and sweep auditions and bundle export are documented in
+`2026-12-02-voice-studio.md`.
