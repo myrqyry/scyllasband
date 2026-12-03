@@ -160,3 +160,25 @@ Unset group vectors inherit linked weights. Headless audition and
 export accept these recipes without a separate command. The existing
 two-parent direct builder syntax is unchanged. See
 [real-model qualification](engineering/2026-12-03-multi-parent-discovery.md).
+
+## Explore favorites and compare acoustics
+
+After an audition, estimated median pitch, spectral centroid, duration
+and voiced-frame fraction appear beside the selected clip and in the
+offline gallery. The full descriptive measurements and listening order
+are saved as acoustics.json. Discovery places contrasting candidates
+earlier, using a fixed acoustic-distance heuristic; it retains all
+candidates and does not rank speech quality.
+
+Select a saved collection design (or a custom audition candidate if
+nothing is selected in the collection), then choose **Explore selected
+favorite…**. Select a common locale, seed, count and neighborhood
+strength. This varies the existing parents' convex weights; stronger
+values move farther toward random targets, and zero preserves the
+source. Independent groups vary separately. Listen and add preferred
+variants to the collection, then save/export as usual.
+
+Measurements are estimates of the rendered passage, not speaker
+recognition or intelligibility tests. Compare the same text, locale,
+seed, steps and speed. See
+[measurement method and qualification](engineering/2026-12-03-voice-explorer.md).

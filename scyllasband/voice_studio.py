@@ -178,19 +178,25 @@ def render_preview_clip(preview,blend,spec,path,*,cache=None):
     return True
 
 
-def _gallery(path, blends, spec, clips):
+def _gallery(path, blends, spec, clips, metrics=None):
     def card(voice,description):
+        m=(metrics or {}).get(voice)
+        summary=""
+        if m:
+            pitch=f'{m["pitch_hz"]:.0f} Hz' if m["pitch_hz"] is not None else "unavailable"
+            centroid=f'{m["centroid_hz"]:.0f} Hz' if m["centroid_hz"] is not None else "unavailable"
+            summary=f'<p><small>Estimated pitch: {pitch} · spectral centroid: {centroid} · {m["duration_s"]:.2f} s · voiced frames: {m["voiced_fraction"]:.0%}</small></p>'
         return (f'<article><h2>{html.escape(voice)}</h2><p>{html.escape(description)}</p>'
-                f'<audio controls preload="none" src="{voice}.wav"></audio></article>')
+                +summary+f'<audio controls preload="none" src="{voice}.wav"></audio></article>')
     desc={b.name:describe_blend(b) for b in blends}
     cards="".join(card(v,desc.get(v,"Original trained voice")) for v in clips)
     path.write_text("""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Scylla Voice Studio</title>
 <style>body{background:#181b20;color:#e7e9ee;font:16px system-ui,sans-serif;max-width:1000px;margin:36px auto;padding:0 20px}h1{font-size:32px}h2{font-size:18px;margin:0}p{line-height:1.5;color:#b7c0d0}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px}article{background:#242932;padding:18px;border:1px solid #394151;border-radius:14px}audio{width:100%}small{color:#b7c0d0}</style>
-<h1>Scylla Voice Studio</h1>"""+f"<p>{html.escape(spec.text)}</p><p><small>{html.escape(spec.language)} · seed {spec.seed} · {spec.steps} Heun steps · speed {spec.speed:g}</small></p><section>"+cards+"</section><p>Experimental speaker conditioning blends; compare the original parent voices before choosing a design. No network or autoplay.</p></html>",encoding="utf-8")
+<h1>Scylla Voice Studio</h1>"""+f"<p>{html.escape(spec.text)}</p><p><small>{html.escape(spec.language)} · seed {spec.seed} · {spec.steps} Heun steps · speed {spec.speed:g}</small></p><section>"+cards+"</section><p>Experimental speaker conditioning blends; compare the original parent voices before choosing a design. Acoustic estimates describe these recordings, not voice quality. No network or autoplay.</p></html>",encoding="utf-8")
 
 
-def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, cache=None):
+def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, cache=None, contrast=False):
     """Render all candidates and their parent voices in one temporary runtime.
 
     With an explicit DynamicPreview, reuse its graphs instead of exporting
@@ -242,7 +248,16 @@ def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, 
                 render_preview_clip(preview,b,spec,staged/(voice+".wav"),cache=cache)
         book.save(staged/"design.json")
         (staged/"preview.json").write_text(json.dumps(asdict(spec),indent=2)+"\n",encoding="utf-8")
-        _gallery(staged/"index.html",book.blends,spec,clips)
+        from .voice_explorer import measure_wav, contrast_order
+        metrics={v:measure_wav(staged/(v+".wav")) for v in clips}
+        candidates=contrast_order({b.name:metrics[b.name] for b in book.blends}) if contrast else [b.name for b in book.blends]
+        if contrast:
+            clips=candidates+parents
+        (staged/"acoustics.json").write_text(json.dumps({
+            "schema":1,"method":"pcm16-descriptors-v1","contrast_order":contrast,
+            "candidate_order":candidates,"clip_order":clips,"clips":metrics
+        },indent=2,allow_nan=False)+"\n",encoding="utf-8")
+        _gallery(staged/"index.html",book.blends,spec,clips,metrics)
         if output.exists():
             raise FileExistsError(output)
         staged.rename(output)

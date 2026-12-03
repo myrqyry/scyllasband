@@ -4,6 +4,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
+import json
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import webbrowser
@@ -27,6 +28,7 @@ class Studio:
         self.future=None
         self.last_gallery=None
         self.last_designs={}
+        self.last_metrics={}
         self.preview=None
         self.preview_root=None
         self.dirty=False
@@ -145,7 +147,10 @@ class Studio:
         self.play_gallery.grid(row=3,column=1,sticky="ew")
         self.save_candidate=button(playback,"Add selected design",self.add_audition_design,row=5,column=0,columnspan=2,sticky="ew",pady=3)
         ttk.Label(playback,textvariable=self.audio_status,wraplength=230).grid(row=4,column=0,columnspan=2,sticky="ew",pady=4)
-        ttk.Label(book,text="Export keeps all original voices.",wraplength=250).grid(row=9,column=0,columnspan=2,sticky="ew",pady=4)
+        self.metric_status=tk.StringVar(value="Acoustic estimates appear after audition.")
+        ttk.Label(book,textvariable=self.metric_status,wraplength=250).grid(row=9,column=0,columnspan=2,sticky="ew",pady=4)
+        button(book,"Explore selected favorite…",self.open_variations,row=10,column=0,columnspan=2,sticky="ew",pady=3)
+        self.clip_choice.trace_add("write",lambda *_:self.update_clip_metrics())
         # Invalidate playback when its inputs change; never autoplay
         # text edits or settings edits. Slider changes are opt-in.
         for variable in (self.name,self.a,self.b,self.language,self.seed,self.steps,self.speed,self.independent):
@@ -369,9 +374,32 @@ class Studio:
                 owner.cleanup()
                 raise
             self.preview_root=owner
-    def _preview_audition(self,target,blends,spec):
+    def _preview_audition(self,target,blends,spec,contrast=False):
         self._ensure_preview()
-        return audition(self.bundle,self.library,target,blends,spec,threads=self.threads,preview=self.preview,cache=self.clip_cache)
+        return audition(self.bundle,self.library,target,blends,spec,threads=self.threads,preview=self.preview,cache=self.clip_cache,contrast=contrast)
+
+    def update_clip_metrics(self):
+        m=self.last_metrics.get(self.clip_choice.get())
+        if not m:
+            self.metric_status.set("Acoustic estimates appear after audition.");return
+        pitch=f'{m["pitch_hz"]:.0f} Hz' if m["pitch_hz"] is not None else "unavailable"
+        centroid=f'{m["centroid_hz"]:.0f} Hz' if m["centroid_hz"] is not None else "unavailable"
+        self.metric_status.set(f'Pitch ~{pitch} · centroid {centroid}\n{m["duration_s"]:.2f} s · voiced {m["voiced_fraction"]:.0%}\nDescriptive, not a quality score')
+
+    def open_variations(self):
+        from .mixture_gui import VariationEditor
+        selected=self.listbox.curselection()
+        b=self.book.blends[selected[0]] if selected else self.last_designs.get(self.clip_choice.get())
+        if b is None:
+            self.status.set("Select a saved favorite or audition candidate first.");return
+        if not mixture_languages(self.voices,b):
+            self.status.set("The selected design has no shared locale.");return
+        self.invalidate_quick()
+        result=VariationEditor(self.root,self.voices,b,self.language.get()).show()
+        if result is None:return
+        locale,rows=result
+        try:self.generate_designs(rows,self.spec_for_locale(locale),contrast=True)
+        except (ValueError,tk.TclError) as exc:self.status.set(str(exc))
 
     def add_audition_design(self):
         b=self.last_designs.get(self.clip_choice.get())
@@ -397,7 +425,7 @@ class Studio:
         result=DiscoveryEditor(self.root,self.voices,self.language.get()).show()
         if result is None:return
         locale,rows=result
-        try:self.generate_designs(rows,self.spec_for_locale(locale))
+        try:self.generate_designs(rows,self.spec_for_locale(locale),contrast=True)
         except (ValueError,tk.TclError) as exc:self.status.set(str(exc))
 
     def generate(self,is_sweep):
@@ -407,7 +435,7 @@ class Studio:
         except (ValueError,tk.TclError) as exc:self.status.set(str(exc));return
         self.generate_designs(blends,spec)
 
-    def generate_designs(self,blends,spec):
+    def generate_designs(self,blends,spec,*,contrast=False):
         if self.future is not None:return
         for blend in DesignBook(blends).blends:
             spec.validate(mixture_languages(self.voices,blend))
@@ -416,12 +444,14 @@ class Studio:
         def done(path):
             self.last_gallery=path
             self.last_designs={b.name:b for b in blends}
-            clips=[p.stem for p in path.glob("*.wav")]
-            self.clip_combo.configure(values=sorted(clips))
-            self.clip_choice.set(blends[0].name)
+            report=json.loads((path/"acoustics.json").read_text())
+            self.last_metrics=report["clips"]
+            self.clip_combo.configure(values=report["clip_order"])
+            self.clip_choice.set(report["candidate_order"][0])
+            self.update_clip_metrics()
             self.status.set(f"Audition ready: {len(blends)} blend(s), plus the original parents. Select a clip to play or open the gallery.")
         self.start("Generating local speech; the window remains responsive…",
-            lambda:self._preview_audition(target,blends,spec),done)
+            lambda:self._preview_audition(target,blends,spec,contrast),done)
 
     def browse_gallery(self):
         if self.last_gallery is not None:webbrowser.open((self.last_gallery/"index.html").as_uri())

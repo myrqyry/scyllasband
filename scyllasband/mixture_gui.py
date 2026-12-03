@@ -130,3 +130,43 @@ class DiscoveryEditor:
         self.window.grab_set()
         self.window.wait_window()
         return self.result
+
+
+class VariationEditor:
+    def __init__(self,root,voices,blend,language):
+        self.blend=blend
+        self.result=None
+        self.window=tk.Toplevel(root);self.window.title("Explore variations");self.window.transient(root)
+        frame=ttk.Frame(self.window,padding=16);frame.pack(fill="both",expand=True)
+        common=mixture_languages(voices,blend)
+        self.language=tk.StringVar(value=language if language in common else common[0])
+        self.count=tk.StringVar(value="6")
+        self.seed=tk.StringVar(value="5")
+        self.radius=tk.DoubleVar(value=20)
+        self.label=tk.StringVar(value="20%")
+        self.error=tk.StringVar()
+        ttk.Label(frame,text=f"Starting design: {blend.name}").grid(row=0,column=0,columnspan=2,sticky="w")
+        fields=[("Language",ttk.Combobox(frame,textvariable=self.language,values=common,state="readonly")),
+                ("Candidates",ttk.Spinbox(frame,textvariable=self.count,from_=1,to=12)),
+                ("Variation seed",ttk.Entry(frame,textvariable=self.seed)),
+                ("Neighborhood",ttk.Scale(frame,from_=0,to=100,variable=self.radius,command=lambda v:self.label.set(f"{float(v):.0f}%")))]
+        for i,(label,widget) in enumerate(fields,1):
+            ttk.Label(frame,text=label).grid(row=i,column=0,sticky="w",padx=(0,10),pady=5)
+            widget.grid(row=i,column=1,sticky="ew",pady=5)
+        ttk.Label(frame,textvariable=self.label).grid(row=5,column=1,sticky="e")
+        ttk.Label(frame,text="Keep the same parents. Mix the saved weights toward seeded random targets; each independent group varies separately. Listen before saving.",wraplength=350).grid(row=6,column=0,columnspan=2,pady=10)
+        ttk.Label(frame,textvariable=self.error,wraplength=350).grid(row=7,column=0,columnspan=2)
+        ttk.Button(frame,text="Generate variations",command=self.accept).grid(row=8,column=0,columnspan=2,sticky="ew")
+
+    def accept(self):
+        from .voice_explorer import variations
+        try:
+            rows=variations(self.blend,count=int(self.count.get()),seed=int(self.seed.get()),radius=self.radius.get()/100)
+            self.result=(self.language.get(),rows)
+        except (ValueError,tk.TclError) as exc:self.error.set(str(exc));return
+        self.window.destroy()
+
+    def show(self):
+        self.window.grab_set()
+        self.window.wait_window()
+        return self.result

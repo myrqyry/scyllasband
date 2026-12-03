@@ -9,7 +9,9 @@ from scyllasband.voice_blend import Blend, Mixture, build_bundle
 from scyllasband.dynamic_conditioning import DynamicPreview
 from scyllasband.voice_studio import DesignBook, discover_voices
 from scyllasband.voice_studio_gui import Studio
-from scyllasband.mixture_gui import MixtureEditor, DiscoveryEditor
+from scyllasband.mixture_gui import MixtureEditor, DiscoveryEditor, VariationEditor
+from scyllasband.voice_explorer import measure_wav, contrast_order, variations
+import json
 from scyllasband import NativeScyllasBandRuntime, SynthesisRequest
 
 p=argparse.ArgumentParser()
@@ -66,7 +68,17 @@ with tempfile.TemporaryDirectory(prefix="mixture-qualification-") as tmp:
         assert designs==discover_voices(studio.voices,locale,count=3,parent_count=3,seed=13)
         studio.text.delete("1.0","end");studio.text.insert("1.0","Hello world.")
         win.update()
-        studio.generate_designs(designs,studio.spec_for_locale(locale));finish()
+        studio.generate_designs(designs,studio.spec_for_locale(locale),contrast=True);finish()
+        report=json.loads((studio.last_gallery/"acoustics.json").read_text())
+        assert report["contrast_order"] is True
+        assert report["candidate_order"]==contrast_order({b.name:report["clips"][b.name] for b in designs})
+        assert list(studio.clip_combo["values"])==report["clip_order"]
+        for name,m in report["clips"].items():
+            assert m==measure_wav(studio.last_gallery/(name+".wav"))
+            assert m["duration_s"]>0 and m["centroid_hz"]>0
+        assert len({tuple(m[k] for k in ("duration_s","centroid_hz","pitch_hz")) for m in report["clips"].values()})>1
+        assert "Descriptive, not a quality score" in studio.metric_status.get()
+        print("Real discovery descriptors",json.dumps({b.name:report["clips"][b.name] for b in designs}),flush=True)
         assert DesignBook.load(studio.last_gallery/"design.json").blends==tuple(designs)
         assert all((studio.last_gallery/(b.name+".wav")).is_file() for b in designs)
         studio.clip_choice.set(designs[1].name);studio.add_audition_design()
@@ -77,6 +89,17 @@ with tempfile.TemporaryDirectory(prefix="mixture-qualification-") as tmp:
             import wave
             with wave.open(str(studio.last_gallery/(designs[1].name+".wav")),"rb") as f:
                 assert f.readframes(f.getnframes())==np.rint(np.clip(r.audio,-1,1)*32767).astype("<i2").tobytes()
-        print("Real GUI mixture editor, seeded discovery, favorite, export and exact audition PCM passed",flush=True)
+        favorite=designs[1]
+        editor=VariationEditor(win,studio.voices,favorite,locale)
+        editor.count.set("3");editor.seed.set("21");editor.radius.set(20);editor.accept()
+        variation_locale,variants=editor.result
+        assert variants==variations(favorite,count=3,seed=21,radius=.2)
+        studio.generate_designs(variants,studio.spec_for_locale(variation_locale),contrast=True);finish()
+        assert DesignBook.load(studio.last_gallery/"design.json").blends==tuple(variants)
+        report=json.loads((studio.last_gallery/"acoustics.json").read_text())
+        assert set(report["candidate_order"])=={b.name for b in variants}
+        studio.clip_choice.set(variants[0].name);studio.add_audition_design()
+        assert variants[0] in studio.book.blends
+        print("Real GUI mixture editor, discovery descriptors, contrast order, favorite, export parity and neighborhood variations passed",flush=True)
     finally:
         studio.dirty=False;studio.close()

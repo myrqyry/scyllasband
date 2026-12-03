@@ -65,3 +65,10 @@ See [integration guide](docs/integration.md) and
   audition/favorite/export workflow using the retained preview runtime.
 - Actual static/dynamic PCM parity in English/French, GUI favorite/export
   qualification; 120 Python tests passed, one existing skip.
+
+### Follow-up: acoustic voice exploration
+- Local waveform descriptors in audition galleries and clip selection,
+  deterministic contrast-first ordering (no discarded candidates).
+- Seeded bounded variations around saved or auditioned designs.
+- Real-model GUI discovery/variation and export parity; 123 Python
+  tests passed, one existing skip.
