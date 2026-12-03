@@ -132,6 +132,25 @@ def _write_wav(path,audio,rate):
         f.writeframes(np.rint(np.clip(audio,-1,1)*32767).astype("<i2").tobytes())
 
 
+def render_preview_clip(preview,blend,spec,path,*,cache=None):
+    from .runtime import SynthesisRequest
+    from .studio_preview import clip_key
+    check_blend(blend)
+    spec.validate(common_languages(preview.voices,blend.a,blend.b))
+    key=clip_key(spec,blend)
+    data=cache.get(key) if cache is not None else None
+    if data is not None:
+        Path(path).write_bytes(data)
+        return False
+    request=SynthesisRequest(spec.text,blend.a,language=spec.language,seed=spec.seed,
+                             steps=spec.steps,sampler="heun",speed=spec.speed)
+    result=preview.render(blend,request)
+    _write_wav(path,result.audio,result.sample_rate)
+    if cache is not None:
+        cache.put(key,Path(path).read_bytes())
+    return True
+
+
 def _gallery(path, blends, spec, clips):
     def card(voice,description):
         return (f'<article><h2>{html.escape(voice)}</h2><p>{html.escape(description)}</p>'
@@ -144,7 +163,7 @@ def _gallery(path, blends, spec, clips):
 <h1>Scylla Voice Studio</h1>"""+f"<p>{html.escape(spec.text)}</p><p><small>{html.escape(spec.language)} · seed {spec.seed} · {spec.steps} Heun steps · speed {spec.speed:g}</small></p><section>"+cards+"</section><p>Experimental speaker conditioning blends; compare the original parent voices before choosing a design. No network or autoplay.</p></html>",encoding="utf-8")
 
 
-def audition(bundle, library, output, blends, spec, *, threads=2, preview=None):
+def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, cache=None):
     """Render all candidates and their parent voices in one temporary runtime.
 
     With an explicit DynamicPreview, reuse its graphs instead of exporting
@@ -192,8 +211,7 @@ def audition(bundle, library, output, blends, spec, *, threads=2, preview=None):
                 if b is None:
                     pair=next(b for b in book.blends if voice in (b.a,b.b))
                     b=Blend("preview-parent",pair.a,pair.b,float(voice==pair.b))
-                result=preview.render(b,request(b.a))
-                _write_wav(staged/(voice+".wav"),result.audio,result.sample_rate)
+                render_preview_clip(preview,b,spec,staged/(voice+".wav"),cache=cache)
         book.save(staged/"design.json")
         (staged/"preview.json").write_text(json.dumps(asdict(spec),indent=2)+"\n",encoding="utf-8")
         _gallery(staged/"index.html",book.blends,spec,clips)

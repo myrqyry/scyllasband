@@ -9,7 +9,8 @@ from tkinter import ttk, filedialog, messagebox
 import webbrowser
 
 from .voice_blend import Blend, AXES, build_bundle, conditioning_weight
-from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep, describe_blend
+from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep, describe_blend, render_preview_clip
+from .studio_preview import ClipCache, LatestPreview, LocalPlayback
 
 
 class Studio:
@@ -28,6 +29,13 @@ class Studio:
         self.preview=None
         self.preview_root=None
         self.dirty=False
+        self.clip_cache=ClipCache()
+        self.latest=LatestPreview()
+        self.debounce=None
+        self.player=LocalPlayback()
+        self.play_poll=None
+        self.live=tk.BooleanVar(value=False)
+        self.audio_status=tk.StringVar(value="Playback ready" if self.player.command else "No local player; use gallery")
         root.title("Scylla Voice Studio")
         root.minsize(820,700)
         root.configure(background="#1b1f27")
@@ -70,7 +78,7 @@ class Studio:
         combo_a=ttk.Combobox(editor,textvariable=self.a,values=sorted(self.voices),state="readonly")
         combo_b=ttk.Combobox(editor,textvariable=self.b,values=sorted(self.voices),state="readonly")
         field(1,"Parent A",combo_a);field(2,"Parent B",combo_b)
-        self.master_slider=ttk.Scale(editor,from_=0,to=100,variable=self.weight,command=lambda _:self.update_ratio())
+        self.master_slider=ttk.Scale(editor,from_=0,to=100,variable=self.weight,command=lambda _:self.slider_changed())
         field(3,"Linked blend",self.master_slider)
         ttk.Label(editor,textvariable=self.ratio).grid(row=4,column=0,columnspan=2,sticky="w")
         split=ttk.LabelFrame(editor,text="Conditioning",padding=7)
@@ -80,7 +88,7 @@ class Studio:
         self.axis_sliders={}
         for row,axis in enumerate(AXES,1):
             ttk.Label(split,text={"identity":"Identity","prosody":"Prosody","vocoder":"Vocoder"}[axis]).grid(row=row,column=0,sticky="w",padx=(0,8))
-            slider=ttk.Scale(split,from_=0,to=100,variable=self.axis_vars[axis],command=lambda _,a=axis:self.axis_labels[a].set(f"{self.axis_vars[a].get():.0f}% B"))
+            slider=ttk.Scale(split,from_=0,to=100,variable=self.axis_vars[axis],command=lambda _,a=axis:self.slider_changed(a))
             slider.grid(row=row,column=1,sticky="ew",pady=3)
             ttk.Label(split,textvariable=self.axis_labels[axis],width=8).grid(row=row,column=2,sticky="e")
             self.axis_sliders[axis]=slider
@@ -118,7 +126,28 @@ class Studio:
         self.open_gallery=button(book,"Open latest audition",self.browse_gallery,row=6,column=0,columnspan=2,sticky="ew",pady=(10,3))
         self.open_gallery.state(["disabled"])
         button(book,"Save latest audition…",self.save_gallery,row=7,column=0,columnspan=2,sticky="ew",pady=3)
-        ttk.Label(book,text="Double-click a saved design to edit its parameters. Export keeps all original voices.",wraplength=250).grid(row=8,column=0,columnspan=2,sticky="ew",pady=8)
+        playback=ttk.LabelFrame(book,text="Audition playback",padding=8)
+        playback.grid(row=8,column=0,columnspan=2,sticky="ew",pady=(8,0))
+        playback.columnconfigure(0,weight=1)
+        playback.columnconfigure(1,weight=1)
+        ttk.Checkbutton(playback,text="Preview after slider changes",variable=self.live,
+                        command=self.live_changed).grid(row=0,column=0,columnspan=2,sticky="w")
+        self.quick_button=ttk.Button(playback,text="Play current blend",command=self.request_quick)
+        self.quick_button.grid(row=1,column=0,columnspan=2,sticky="ew",pady=3)
+        ttk.Button(playback,text="Stop",command=self.stop_playback).grid(row=2,column=0,columnspan=2,sticky="ew",pady=3)
+        self.clip_choice=tk.StringVar()
+        self.clip_combo=ttk.Combobox(playback,textvariable=self.clip_choice,state="readonly",width=18)
+        self.clip_combo.grid(row=3,column=0,sticky="ew",padx=(0,3))
+        self.play_gallery=ttk.Button(playback,text="Play clip",command=self.play_selected,state="disabled")
+        self.play_gallery.grid(row=3,column=1,sticky="ew")
+        ttk.Label(playback,textvariable=self.audio_status,wraplength=230).grid(row=4,column=0,columnspan=2,sticky="ew",pady=4)
+        ttk.Label(book,text="Export keeps all original voices.",wraplength=250).grid(row=9,column=0,columnspan=2,sticky="ew",pady=4)
+        # Invalidate playback when its inputs change; never autoplay
+        # text edits or settings edits. Slider changes are opt-in.
+        for variable in (self.name,self.a,self.b,self.language,self.seed,self.steps,self.speed,self.independent):
+            variable.trace_add("write",lambda *_:self.invalidate_quick())
+        self.text.bind("<<Modified>>",self.text_modified)
+        self.text.edit_modified(False)
         ttk.Label(frame,textvariable=self.status,wraplength=690).grid(row=2,column=0,columnspan=2,sticky="ew",pady=(12,0))
         combo_a.bind("<<ComboboxSelected>>",lambda _:self.update_parents())
         combo_b.bind("<<ComboboxSelected>>",lambda _:self.update_parents())
@@ -210,8 +239,12 @@ class Studio:
             self.book.save(path);self.dirty=False;self.status.set(f"Saved {path}")
         except (OSError,ValueError) as exc:self.status.set(str(exc))
 
-    def start(self,label,fn,on_success):
+    def start(self,label,fn,on_success,*,quick=False):
         if self.future is not None:return
+        if not quick:
+            self.invalidate_quick()
+        self.quick_button.state(["disabled"])
+        self.play_gallery.state(["disabled"])
         for action in self.actions:action.state(["disabled"])
         self.status.set(label)
         self.future=self.executor.submit(fn)
@@ -224,9 +257,97 @@ class Studio:
             finally:
                 for action in self.actions:action.state(["!disabled"])
                 if self.last_gallery is None:self.open_gallery.state(["disabled"])
-        self.root.after(100,poll)
+                self.quick_button.state(["!disabled"])
+                if self.last_gallery is not None:self.play_gallery.state(["!disabled"])
+                self.pump_quick()
+        self.root.after(50,poll)
 
-    def _preview_audition(self,target,blends,spec):
+    def text_modified(self,_event=None):
+        if self.text.edit_modified():
+            self.invalidate_quick()
+            self.text.edit_modified(False)
+
+    def invalidate_quick(self):
+        self.latest.invalidate()
+        if self.debounce is not None:
+            self.root.after_cancel(self.debounce);self.debounce=None
+        was_playing=self.player.process is not None
+        self.player.stop()
+        if self.play_poll is not None:
+            self.root.after_cancel(self.play_poll);self.play_poll=None
+        if was_playing:self.audio_status.set("Stopped")
+
+    def live_changed(self):
+        if not self.live.get():self.invalidate_quick()
+
+    def slider_changed(self,axis=None):
+        if axis is None:self.update_ratio()
+        else:self.axis_labels[axis].set(f"{self.axis_vars[axis].get():.0f}% B")
+        self.invalidate_quick()
+        if self.live.get():
+            self.debounce=self.root.after(300,self.request_quick)
+
+    def request_quick(self):
+        if self.debounce is not None:
+            self.root.after_cancel(self.debounce);self.debounce=None
+        try:
+            design=self.design();spec=self.preview_spec()
+        except (ValueError,tk.TclError) as exc:
+            self.audio_status.set(str(exc));return
+        self.player.stop()
+        self.latest.offer((design,spec))
+        self.pump_quick()
+
+    def pump_quick(self):
+        if self.future is not None:return
+        job=self.latest.take()
+        if job is None:return
+        serial,(design,spec)=job
+        target=Path(self.session.name)/"quick.wav"
+        def work():
+            self._ensure_preview()
+            return render_preview_clip(self.preview,design,spec,target,cache=self.clip_cache)
+        def done(generated):
+            if self.latest.finish(serial):
+                self.status.set("Current blend ready" if generated else "Current blend reused from cache")
+                self.play_path(target)
+        def run():
+            try:return work()
+            except Exception as exc:return exc
+        def complete(value):
+            if isinstance(value,Exception):
+                if self.latest.finish(serial):self.audio_status.set(f"Preview failed: {value}")
+            else:done(value)
+        self.start("Rendering current blend…",run,complete,quick=True)
+
+    def play_path(self,path):
+        if self.play_poll is not None:
+            self.root.after_cancel(self.play_poll);self.play_poll=None
+        try:
+            self.player.play(path)
+            self.audio_status.set("Playing "+Path(path).stem)
+        except (OSError,RuntimeError) as exc:
+            self.audio_status.set(str(exc));return
+        def poll():
+            self.play_poll=None
+            if self.player.process is None:return
+            code=self.player.poll()
+            if code is None:self.play_poll=self.root.after(75,poll)
+            else:self.audio_status.set("Playback finished" if code==0 else f"Local player failed ({code}); use gallery")
+        self.play_poll=self.root.after(75,poll)
+
+    def stop_playback(self):
+        active=self.latest.active is not None
+        self.invalidate_quick()
+        if active:self.status.set("Preview stopped; active render will finish silently")
+        self.audio_status.set("Stopped")
+
+    def play_selected(self):
+        self.invalidate_quick()
+        if self.last_gallery is not None and self.clip_choice.get() in self.clip_combo["values"]:
+            self.play_path(self.last_gallery/(self.clip_choice.get()+".wav"))
+
+    def _ensure_preview(self):
         # This method runs on the single Studio worker. Reuse its native
         # sessions across auditions; close before deleting preview files.
         if self.preview is None:
@@ -238,7 +359,9 @@ class Studio:
                 owner.cleanup()
                 raise
             self.preview_root=owner
-        return audition(self.bundle,self.library,target,blends,spec,threads=self.threads,preview=self.preview)
+    def _preview_audition(self,target,blends,spec):
+        self._ensure_preview()
+        return audition(self.bundle,self.library,target,blends,spec,threads=self.threads,preview=self.preview,cache=self.clip_cache)
 
     def generate(self,is_sweep):
         try:
@@ -249,7 +372,10 @@ class Studio:
         target=Path(self.session.name)/f"audition-{self.serial}"
         def done(path):
             self.last_gallery=path
-            self.status.set(f"Audition ready: {len(blends)} blend(s), plus both original parents. Open latest audition to listen.")
+            clips=[p.stem for p in path.glob("*.wav")]
+            self.clip_combo.configure(values=sorted(clips))
+            self.clip_choice.set(blends[0].name)
+            self.status.set(f"Audition ready: {len(blends)} blend(s), plus both original parents. Select a clip to play or open the gallery.")
         self.start("Generating local speech; the window remains responsive…",
             lambda:self._preview_audition(target,blends,spec),done)
 
@@ -280,6 +406,7 @@ class Studio:
         if self.future is not None:
             self.status.set("Finish the current local operation before closing.");return
         if self.dirty and not messagebox.askyesno("Close without saving?","Discard the unsaved voice collection?",parent=self.root):return
+        self.stop_playback()
         if self.preview is not None:
             self.executor.submit(self.preview.close).result()
             self.preview=None

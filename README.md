@@ -461,3 +461,15 @@ Compiled models remain resident until the designer closes, and
 unseen buckets may still require setup. Static model export remains
 unchanged and does not require the preview contract. See
 [dynamic conditioning qualification](docs/engineering/2026-12-02-dynamic-conditioning.md).
+
+Voice Studio includes direct local WAV playback and optional
+**Preview after slider changes**. With the option enabled, a short
+debounce and latest-only scheduling avoid playing stale intermediate
+ratios. Stop suppresses stale output and stops the local player; an
+in-progress native render may finish silently. Repeated auditions
+reuse exact recordings in a bounded session-local cache (48 clips,
+16 MiB); changing a ratio only needs to synthesize the new candidate
+if the parent recordings are cached. On Linux, an existing paplay,
+pw-play or aplay executable is used; the offline gallery remains
+available if playback fails. See
+[interactive preview qualification](docs/engineering/2026-12-03-studio-interactive-preview.md).

@@ -107,3 +107,6 @@ Final: 23/23 native CTest suites passed (170.33s). Retained
 repo-local libscyllasband_preview.so is byte-identical to qualified
 build and passed the actual GUI test again. Existing launch-studio.sh
 now points to this new library, preserving the earlier binary.
+
+Continuation: local playback, latest-only slider preview and bounded
+recording reuse are documented in `2026-12-03-studio-interactive-preview.md`.
