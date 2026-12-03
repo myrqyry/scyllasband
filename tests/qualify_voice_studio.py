@@ -25,9 +25,20 @@ def finish():
 try:
     root.update()
     studio.name.set("new-silk");studio.weight.set(35);studio.update_ratio()
+    assert studio.axis_sliders["identity"].instate(["disabled"])
+    studio.independent.set(True);studio.update_ratio()
+    assert studio.master_slider.instate(["disabled"])
+    for axis,value in (("identity",25),("prosody",75),("vocoder",50)):
+        studio.axis_vars[axis].set(value)
+    studio.update_ratio()
     studio.text.delete("1.0","end");studio.text.insert("1.0","Hello world.")
     studio.add_design()
     assert studio.book.blends[0].name=="new-silk"
+    assert (studio.book.blends[0].identity,studio.book.blends[0].prosody,studio.book.blends[0].vocoder)==(.25,.75,.5)
+    studio.listbox.selection_set(0)
+    studio.independent.set(False);studio.update_ratio()
+    studio.edit_selected()
+    assert studio.independent.get() and studio.design()==studio.book.blends[0]
     studio.generate(False)
     assert studio.future is not None and studio.actions[0].instate(["disabled"])
     finish()
@@ -46,9 +57,13 @@ try:
             assert len(rt.available_voices())==15
             pcm=rt.synthesize(SynthesisRequest("Hello world.","new-silk",language="en_us",seed=5,steps=4,sampler="heun")).audio
             assert np.rint(np.clip(pcm,-1,1)*32767).astype("<i2").tobytes()==expected
+    studio.sweep_axis.set("vocoder")
     studio.generate(True);finish()
     assert len(list(studio.last_gallery.glob("*.wav")))==7
-    print("Real Tk GUI compare, collection, export PCM parity and 5-point sweep passed")
+    rows=DesignBook.load(studio.last_gallery/"design.json").blends
+    assert [b.vocoder for b in rows]==[0,.25,.5,.75,1]
+    assert all(b.identity==.25 and b.prosody==.75 for b in rows)
+    print("Real Tk GUI independent compare, collection/edit, export PCM parity and vocoder-axis sweep passed")
 finally:
     studio.dirty=False
     studio.close()

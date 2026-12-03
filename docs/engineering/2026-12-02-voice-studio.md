@@ -96,3 +96,7 @@ using the retained repo-local library. Native doctor passed on copied
 library. No audible quality judgment or actual sound-device playback
 test. Test file tests/qualify_voice_studio.py. No mobile/Windows/macOS
 GUI qualification; current implementation tested only Linux.
+
+Continuation: independent identity, prosody and vocoder ratios and
+single-axis sweeps are implemented and qualified in
+`2026-12-02-independent-conditioning.md`.

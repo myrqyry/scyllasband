@@ -442,3 +442,12 @@ browser gallery. Save the gallery before closing the designer if you
 want to retain it. Recipe/export destinations must be new. Headless
 `audition` and `export` subcommands are available; see
 [Voice Studio workflow and qualification](docs/engineering/2026-12-02-voice-studio.md).
+
+Voice Studio also supports **Independent ratios**: identity (direct
+speaker embeddings and locale identity), prosody (reference baseline,
+delta, mask and confidence), and vocoder conditioning. Use the linked
+slider for the original behavior, or sweep a single conditioning group
+while the others stay fixed. Existing recipe files still work; advanced
+recipes save schema 2. These are experimental model-level controls,
+not calibrated pitch/formant adjustments. See
+[the graph audit and real-model qualification](docs/engineering/2026-12-02-independent-conditioning.md).

@@ -40,3 +40,26 @@ class StudioTest(unittest.TestCase):
             path=Path(d)/"bad.json"
             path.write_text(json.dumps({"schema":1,"blends":[dict(name="../bad",a="scylla",b="gwen",weight=.5)]}))
             with self.assertRaises(ValueError): DesignBook.load(path)
+
+    def test_independent_conditioning_recipe_and_legacy_defaults(self):
+        from scyllasband.voice_blend import conditioning_weight
+        b=Blend("split","scylla","gwen",.4,identity=.1,prosody=.8,vocoder=.6)
+        self.assertEqual([conditioning_weight(b,k) for k in ("identity","prosody","vocoder")],[.1,.8,.6])
+        legacy=Blend("old","scylla","gwen",.4)
+        self.assertEqual([conditioning_weight(legacy,k) for k in ("identity","prosody","vocoder")],[.4]*3)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"recipe.json"
+            DesignBook([b,legacy]).save(path)
+            self.assertEqual(DesignBook.load(path).blends,(b,legacy))
+            self.assertEqual(json.loads(path.read_text())["schema"],2)
+        for field in ("identity","prosody","vocoder"):
+            for value in (-.1,1.1,float("nan"),True,"0.5"):
+                with self.assertRaises(ValueError):
+                    DesignBook([Blend("bad","scylla","gwen",.5,**{field:value})])
+
+    def test_axis_sweep_holds_other_conditioning_constant(self):
+        b=Blend("split","scylla","gwen",.4,identity=.1,prosody=.8,vocoder=.6)
+        rows=sweep(b.name,b.a,b.b,5,design=b,axis="vocoder")
+        self.assertEqual([x.vocoder for x in rows],[0,.25,.5,.75,1])
+        self.assertTrue(all(x.identity==.1 and x.prosody==.8 and x.weight==.4 for x in rows))
+        with self.assertRaises(ValueError): sweep(b.name,b.a,b.b,5,design=b,axis="pitch")

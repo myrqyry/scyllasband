@@ -31,7 +31,31 @@ class Blend:
     name: str
     a: str
     b: str
-    weight: float  # weight of b
+    weight: float  # default weight of b
+    identity: float | None = None
+    prosody: float | None = None
+    vocoder: float | None = None
+
+
+AXES = ("identity", "prosody", "vocoder")
+
+
+def conditioning_weight(blend, axis):
+    if axis not in AXES:
+        raise ValueError("Unknown conditioning axis")
+    value = getattr(blend, axis)
+    return blend.weight if value is None else value
+
+
+def validate_weights(blend):
+    for value in (blend.weight, *(conditioning_weight(blend, axis) for axis in AXES)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+            raise ValueError("Conditioning weights must be finite in [0,1]")
+
+
+def blend_record(blend):
+    # Preserve v1 recipe representation for linked blends.
+    return {k: v for k, v in vars(blend).items() if v is not None}
 
 
 def _sha(path):
@@ -129,7 +153,8 @@ def _rewrite_graph(source, target, name, blends):
                 _require(tuple(t.shape)==shape and t.type==schema.TensorType.FLOAT32 and t.shapeSignature is None,"Unexpected float table")
                 values=np.frombuffer(raw(t.buffer),dtype="<f4").reshape(shape)
                 shaped=values.reshape((len(VOICES),len(LANGUAGES),*shape[1:]))
-                extra=[_lerp(shaped[VOICES.index(b.a)],shaped[VOICES.index(b.b)],b.weight) for b in blends]
+                axis = "identity" if i == 9 else "prosody"
+                extra=[_lerp(shaped[VOICES.index(b.a)],shaped[VOICES.index(b.b)],conditioning_weight(b,axis)) for b in blends]
                 expanded=np.concatenate([shaped,*[x[None,...] for x in extra]],axis=0).reshape((rows+n*len(LANGUAGES),*shape[1:]))
                 replace(t.buffer,expanded.astype("<f4",copy=False).tobytes())
                 t.shape=np.array(expanded.shape,dtype=np.int32)
@@ -151,7 +176,7 @@ def _rewrite_graph(source, target, name, blends):
                  and q.min is None and q.max is None and q.details is None,"Unexpected speaker embedding quantization")
         values=np.frombuffer(raw(t.buffer),dtype=np.int8).reshape(t.shape)
         rows_and_scales=[_row_quantized(values[VOICES.index(b.a)],values[VOICES.index(b.b)],
-                        q.scale[VOICES.index(b.a)],q.scale[VOICES.index(b.b)],b.weight) for b in blends]
+                        q.scale[VOICES.index(b.a)],q.scale[VOICES.index(b.b)],conditioning_weight(b,"vocoder" if name=="vocoder" else "identity")) for b in blends]
         expanded=np.concatenate([values,np.stack([r[0] for r in rows_and_scales])])
         replace(t.buffer,expanded.tobytes())
         t.shape=np.array(expanded.shape,dtype=np.int32)
@@ -215,7 +240,7 @@ def build_bundle(source, output, blends):
     for b in blends:
         _require(isinstance(b.name,str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",b.name) and b.name not in used,"Invalid or duplicate blend ID")
         _require(b.a in parents and b.b in parents and b.a!=b.b,"Select two distinct original voices")
-        _require(math.isfinite(b.weight) and 0<=b.weight<=1,"Blend weight must be finite in [0,1]")
+        validate_weights(b)
         common=[v for v in parents[b.a]["languages"] if v in parents[b.b]["languages"]]
         _require(bool(common),"Parents share no supported languages")
         used.add(b.name)
@@ -237,9 +262,9 @@ def build_bundle(source, output, blends):
         (staged/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         (staged/"assets/voices.json").write_text(json.dumps(index,indent=2)+"\n")
         (staged/"voice_blends.json").write_text(json.dumps({
-            "schema":1,"experimental":True,"method":"linear-conditioning-table-interpolation",
+            "schema":2 if any(any(getattr(b,axis) is not None for axis in AXES) for b in blends) else 1,"experimental":True,"method":"linear-conditioning-table-interpolation",
             "source_manifest_sha256":MANIFEST_SHA,"source_graphs":GRAPH_SHA,"graphs":graph_report,
-            "blends":[vars(b) for b in blends]},indent=2)+"\n")
+            "blends":[blend_record(b) for b in blends]},indent=2)+"\n")
         validate_bundle_layout(staged)
         _require(not output.exists(),"Output appeared during build")
         staged.rename(output)
@@ -250,10 +275,15 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--bundle",required=True,type=Path)
     p.add_argument("--output",required=True,type=Path)
-    p.add_argument("--blend",action="append",required=True,metavar="NAME:A:B:WEIGHT")
+    p.add_argument("--blend",action="append",required=True,metavar="NAME:A:B:WEIGHT[:IDENTITY:PROSODY:VOCODER]")
     args=p.parse_args(argv)
     try:
-        blends=[Blend(name,a,b,float(w)) for name,a,b,w in (v.split(":") for v in args.blend)]
+        blends=[]
+        for value in args.blend:
+            parts=value.split(":")
+            if len(parts) not in (4,7):
+                raise ValueError("Expected NAME:A:B:WEIGHT or NAME:A:B:WEIGHT:IDENTITY:PROSODY:VOCODER")
+            blends.append(Blend(*parts[:3],*(float(x) for x in parts[3:])))
         print(build_bundle(args.bundle,args.output,blends))
     except (ValueError,OSError,ImportError) as exc:
         p.error(str(exc))

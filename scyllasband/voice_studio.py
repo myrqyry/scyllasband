@@ -5,7 +5,7 @@ No server, network, model download, or changes to the active speech bundle.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import html
 import json
 import math
@@ -16,7 +16,7 @@ import wave
 
 import numpy as np
 
-from .voice_blend import Blend, VOICES, MANIFEST_SHA, _sha, build_bundle
+from .voice_blend import Blend, VOICES, MANIFEST_SHA, AXES, _sha, build_bundle, blend_record, validate_weights, conditioning_weight
 
 
 def common_languages(voices, a, b):
@@ -31,8 +31,7 @@ def check_blend(b):
         raise ValueError("Use a new voice ID (lowercase letters, digits, _ or -)")
     if b.a not in VOICES or b.b not in VOICES or b.a == b.b:
         raise ValueError("Select two distinct trained voices")
-    if isinstance(b.weight,bool) or not isinstance(b.weight,(int,float)) or not math.isfinite(b.weight) or not 0<=b.weight<=1:
-        raise ValueError("Blend weight must be between 0 and 1")
+    validate_weights(b)
 
 
 class DesignBook:
@@ -55,8 +54,10 @@ class DesignBook:
             raise ValueError("Recipe file is too large")
         try:
             doc=json.loads(path.read_text(encoding="utf-8"))
-            if set(doc)!={"schema","blends"} or doc["schema"]!=1 or not isinstance(doc["blends"],list):
+            if set(doc)!={"schema","blends"} or doc["schema"] not in (1,2) or not isinstance(doc["blends"],list):
                 raise ValueError("Unsupported recipe format")
+            if doc["schema"] == 1 and any(set(row)!={"name","a","b","weight"} for row in doc["blends"]):
+                raise ValueError("Invalid legacy recipe")
             return cls(Blend(**row) for row in doc["blends"])
         except (TypeError,KeyError,AttributeError) as exc:
             raise ValueError("Invalid recipe file") from exc
@@ -67,15 +68,32 @@ class DesignBook:
         path=Path(path)
         with tempfile.TemporaryDirectory(prefix=".scylla-recipe-",dir=path.parent) as tmp:
             staged=Path(tmp)/"recipe.json"
-            staged.write_text(json.dumps({"schema":1,"blends":[asdict(b) for b in self.blends]},indent=2)+"\n",encoding="utf-8")
+            rows=[blend_record(b) for b in self.blends]
+            schema=2 if any(set(row)&set(AXES) for row in rows) else 1
+            staged.write_text(json.dumps({"schema":schema,"blends":rows},indent=2)+"\n",encoding="utf-8")
             import os
             os.link(staged,path)
 
 
-def sweep(name,a,b,count=5):
-    if not isinstance(count,int) or not 3<=count<=9:
+def sweep(name,a,b,count=5,*,design=None,axis="linked"):
+    if type(count) is not int or not 3<=count<=9:
         raise ValueError("Use 3–9 sweep points")
-    return list(DesignBook(Blend(f"{name}-{i:02}",a,b,i/(count-1)) for i in range(count)).blends)
+    if axis not in ("linked",*AXES):
+        raise ValueError("Unknown sweep axis")
+    design=design or Blend(name,a,b,.5)
+    if (design.a,design.b)!=(a,b):
+        raise ValueError("Sweep parents differ from design")
+    if axis=="linked":
+        rows=[Blend(f"{name}-{i:02}",a,b,i/(count-1)) for i in range(count)]
+    else:
+        rows=[replace(design,name=f"{name}-{i:02}",**{axis:i/(count-1)}) for i in range(count)]
+    return list(DesignBook(rows).blends)
+
+
+def describe_blend(b):
+    if all(getattr(b,axis) is None for axis in AXES):
+        return f"{b.a} {(1-b.weight)*100:.1f}% · {b.b} {b.weight*100:.1f}%"
+    return f"{b.a} / {b.b} · B: " + " · ".join(f"{axis} {conditioning_weight(b,axis)*100:g}%" for axis in AXES)
 
 
 @dataclass(frozen=True)
@@ -118,7 +136,7 @@ def _gallery(path, blends, spec, clips):
     def card(voice,description):
         return (f'<article><h2>{html.escape(voice)}</h2><p>{html.escape(description)}</p>'
                 f'<audio controls preload="none" src="{voice}.wav"></audio></article>')
-    desc={b.name:f"{b.a} {(1-b.weight)*100:.1f}% · {b.b} {b.weight*100:.1f}%" for b in blends}
+    desc={b.name:describe_blend(b) for b in blends}
     cards="".join(card(v,desc.get(v,"Original trained voice")) for v in clips)
     path.write_text("""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Scylla Voice Studio</title>

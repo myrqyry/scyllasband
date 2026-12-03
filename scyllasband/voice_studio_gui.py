@@ -8,8 +8,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import webbrowser
 
-from .voice_blend import Blend, build_bundle
-from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep
+from .voice_blend import Blend, AXES, build_bundle, conditioning_weight
+from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep, describe_blend
 
 
 class Studio:
@@ -27,7 +27,7 @@ class Studio:
         self.last_gallery=None
         self.dirty=False
         root.title("Scylla Voice Studio")
-        root.minsize(760,630)
+        root.minsize(820,700)
         root.configure(background="#1b1f27")
         style=ttk.Style(root)
         style.theme_use("clam")
@@ -53,6 +53,10 @@ class Studio:
         self.language=tk.StringVar(value="en_us")
         self.weight=tk.DoubleVar(value=50)
         self.ratio=tk.StringVar()
+        self.independent=tk.BooleanVar(value=False)
+        self.axis_vars={axis:tk.DoubleVar(value=50) for axis in AXES}
+        self.axis_labels={axis:tk.StringVar(value="50% B") for axis in AXES}
+        self.sweep_axis=tk.StringVar(value="linked")
         self.steps=tk.StringVar(value="4")
         self.seed=tk.StringVar(value="5")
         self.speed=tk.StringVar(value="1")
@@ -64,24 +68,39 @@ class Studio:
         combo_a=ttk.Combobox(editor,textvariable=self.a,values=sorted(self.voices),state="readonly")
         combo_b=ttk.Combobox(editor,textvariable=self.b,values=sorted(self.voices),state="readonly")
         field(1,"Parent A",combo_a);field(2,"Parent B",combo_b)
-        field(3,"Blend",ttk.Scale(editor,from_=0,to=100,variable=self.weight,command=lambda _:self.update_ratio()))
+        self.master_slider=ttk.Scale(editor,from_=0,to=100,variable=self.weight,command=lambda _:self.update_ratio())
+        field(3,"Linked blend",self.master_slider)
         ttk.Label(editor,textvariable=self.ratio).grid(row=4,column=0,columnspan=2,sticky="w")
+        split=ttk.LabelFrame(editor,text="Conditioning",padding=7)
+        split.grid(row=5,column=0,columnspan=2,sticky="ew",pady=(6,3))
+        split.columnconfigure(1,weight=1)
+        ttk.Checkbutton(split,text="Independent ratios",variable=self.independent,command=self.update_ratio).grid(row=0,column=0,columnspan=3,sticky="w")
+        self.axis_sliders={}
+        for row,axis in enumerate(AXES,1):
+            ttk.Label(split,text={"identity":"Identity","prosody":"Prosody","vocoder":"Vocoder"}[axis]).grid(row=row,column=0,sticky="w",padx=(0,8))
+            slider=ttk.Scale(split,from_=0,to=100,variable=self.axis_vars[axis],command=lambda _,a=axis:self.axis_labels[a].set(f"{self.axis_vars[a].get():.0f}% B"))
+            slider.grid(row=row,column=1,sticky="ew",pady=3)
+            ttk.Label(split,textvariable=self.axis_labels[axis],width=8).grid(row=row,column=2,sticky="e")
+            self.axis_sliders[axis]=slider
+        self.sweep_choice=ttk.Combobox(split,textvariable=self.sweep_axis,values=("linked",*AXES),state="readonly",width=12)
+        ttk.Label(split,text="Sweep axis").grid(row=4,column=0,sticky="w")
+        self.sweep_choice.grid(row=4,column=1,columnspan=2,sticky="ew",pady=3)
         self.locale=ttk.Combobox(editor,textvariable=self.language,state="readonly")
-        field(5,"Language",self.locale)
-        field(6,"Seed",ttk.Entry(editor,textvariable=self.seed))
-        field(7,"Heun steps",ttk.Spinbox(editor,from_=1,to=16,textvariable=self.steps))
-        field(8,"Speed",ttk.Entry(editor,textvariable=self.speed))
-        ttk.Label(editor,text="Audition text").grid(row=9,column=0,columnspan=2,sticky="w",pady=(8,3))
+        field(6,"Language",self.locale)
+        field(7,"Seed",ttk.Entry(editor,textvariable=self.seed))
+        field(8,"Heun steps",ttk.Spinbox(editor,from_=1,to=16,textvariable=self.steps))
+        field(9,"Speed",ttk.Entry(editor,textvariable=self.speed))
+        ttk.Label(editor,text="Audition text").grid(row=10,column=0,columnspan=2,sticky="w",pady=(8,3))
         self.text=tk.Text(editor,height=4,wrap="word",font=("Sans",11),background="#292f3b",foreground="#e5e9f2",insertbackground="#e5e9f2",relief="flat",padx=8,pady=8)
         self.text.insert("1.0","Hello there. I have something wonderful to tell you.")
-        self.text.grid(row=10,column=0,columnspan=2,sticky="nsew")
-        editor.rowconfigure(10,weight=1)
+        self.text.grid(row=11,column=0,columnspan=2,sticky="nsew")
+        editor.rowconfigure(11,weight=1)
         self.actions=[]
         def button(parent,label,fn,**grid):
             b=ttk.Button(parent,text=label,command=fn);b.grid(**grid);self.actions.append(b);return b
-        button(editor,"Compare A / Blend / B",lambda:self.generate(False),row=11,column=0,columnspan=2,sticky="ew",pady=(10,3))
-        button(editor,"Generate 5-point sweep",lambda:self.generate(True),row=12,column=0,columnspan=2,sticky="ew",pady=3)
-        button(editor,"Add design to collection",self.add_design,row=13,column=0,columnspan=2,sticky="ew",pady=3)
+        button(editor,"Compare A / Blend / B",lambda:self.generate(False),row=12,column=0,columnspan=2,sticky="ew",pady=(10,3))
+        button(editor,"Generate 5-point sweep",lambda:self.generate(True),row=13,column=0,columnspan=2,sticky="ew",pady=3)
+        button(editor,"Add design to collection",self.add_design,row=14,column=0,columnspan=2,sticky="ew",pady=3)
         book=ttk.LabelFrame(frame,text="Voice collection",padding=12);book.grid(row=1,column=1,sticky="nsew",padx=(8,0))
         book.columnconfigure(0,weight=1);book.rowconfigure(0,weight=1)
         self.listbox=tk.Listbox(book,exportselection=False,height=11,font=("Sans",11),background="#292f3b",foreground="#e5e9f2",selectbackground="#45556c",selectforeground="#ffffff",relief="flat",highlightthickness=0)
@@ -106,6 +125,19 @@ class Studio:
     def update_ratio(self):
         v=self.weight.get()
         self.ratio.set(f"{self.a.get()} {100-v:.0f}%  ·  {self.b.get()} {v:.0f}%")
+        if not hasattr(self,"axis_sliders"):
+            return
+        independent=self.independent.get()
+        self.master_slider.state(["disabled" if independent else "!disabled"])
+        if independent:
+            self.ratio.set("Independent conditioning · each ratio is parent B's weight")
+        for axis in AXES:
+            if not independent:
+                self.axis_vars[axis].set(v)
+            self.axis_labels[axis].set(f"{self.axis_vars[axis].get():.0f}% B")
+            self.axis_sliders[axis].state(["!disabled" if independent else "disabled"])
+        self.sweep_choice.configure(values=("linked",*AXES) if independent else ("linked",))
+        if not independent:self.sweep_axis.set("linked")
 
     def update_parents(self):
         self.update_ratio()
@@ -118,7 +150,8 @@ class Studio:
             self.language.set(common[0] if common else "")
 
     def design(self):
-        result=Blend(self.name.get().strip(),self.a.get(),self.b.get(),round(self.weight.get(),2)/100)
+        overrides={axis:round(self.axis_vars[axis].get(),2)/100 for axis in AXES} if self.independent.get() else {}
+        result=Blend(self.name.get().strip(),self.a.get(),self.b.get(),round(self.weight.get(),2)/100,**overrides)
         DesignBook([result])
         common_languages(self.voices,result.a,result.b)
         return result
@@ -131,7 +164,7 @@ class Studio:
     def refresh(self):
         self.listbox.delete(0,"end")
         for b in self.book.blends:
-            self.listbox.insert("end",f"{b.name} · {b.a}/{b.b} {b.weight*100:g}% B")
+            self.listbox.insert("end",f"{b.name} · {describe_blend(b)}")
 
     def add_design(self):
         try:
@@ -148,7 +181,10 @@ class Studio:
         selected=self.listbox.curselection()
         if not selected: return
         b=self.book.blends[selected[0]]
-        self.name.set(b.name);self.a.set(b.a);self.b.set(b.b);self.weight.set(b.weight*100);self.update_parents()
+        self.name.set(b.name);self.a.set(b.a);self.b.set(b.b);self.weight.set(b.weight*100)
+        self.independent.set(any(getattr(b,axis) is not None for axis in AXES))
+        for axis in AXES:self.axis_vars[axis].set(conditioning_weight(b,axis)*100)
+        self.update_parents()
 
     def remove_selected(self):
         selected=self.listbox.curselection()
@@ -191,7 +227,7 @@ class Studio:
     def generate(self,is_sweep):
         try:
             design=self.design();spec=self.preview_spec()
-            blends=sweep(design.name,design.a,design.b) if is_sweep else [design]
+            blends=sweep(design.name,design.a,design.b,design=design,axis=self.sweep_axis.get()) if is_sweep else [design]
         except (ValueError,tk.TclError) as exc:self.status.set(str(exc));return
         self.serial+=1
         target=Path(self.session.name)/f"audition-{self.serial}"
