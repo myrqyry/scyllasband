@@ -121,3 +121,42 @@ a separate silent WAV tests the real local player. No audible naturalness
 score, mobile/GPU/Windows/macOS Studio qualification, continuous
 real-time slider synthesis, or arbitrary voice cloning. See the
 [engineering index](engineering/README.md) for detailed evidence.
+
+## Multi-parent mixtures and discovery
+
+Use **Multi-parent voice…** to design a two-, three- or four-parent
+mixture with linked or independent conditioning groups. Enter relative
+weights; each group is normalized to a convex sum of one. Select a
+shared audition locale. Save the design to your collection or audition
+it first. Double-click a saved mixture to edit it.
+
+**Discover voices…** generates 1–12 seeded candidates using 2–4 trained
+parents compatible with the selected language. Familiar, Exploratory
+and Balanced use symmetric Dirichlet concentrations 0.25, 1 and 4.
+The discovery seed is separate from the synthesis seed. Listen to the
+gallery, select a candidate, and use **Add selected design** to retain
+it. Edit its independent conditioning later. Candidates are randomly
+sampled, not ranked by naturalness or acoustic similarity.
+
+Multi-parent recipes use schema 3; legacy schemas 1 and 2 still work.
+For example:
+
+```json
+{
+  "schema": 3,
+  "blends": [
+    {
+      "name": "trio",
+      "parents": ["scylla", "gwen", "poppy"],
+      "weights": [0.2, 0.3, 0.5],
+      "vocoder": [0.5, 0.25, 0.25]
+    }
+  ]
+}
+```
+
+All weight vectors must be nonnegative, finite and sum to one.
+Unset group vectors inherit linked weights. Headless audition and
+export accept these recipes without a separate command. The existing
+two-parent direct builder syntax is unchanged. See
+[real-model qualification](engineering/2026-12-03-multi-parent-discovery.md).

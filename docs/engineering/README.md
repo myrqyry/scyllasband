@@ -38,6 +38,8 @@ Chronological qualification notes, design decisions, and measured limitations. H
 - [Reusable native voice preview — 2026-12-02](2026-12-02-dynamic-conditioning.md)
 - [Interactive preview, local playback and clip reuse — 2026-12-03](2026-12-03-studio-interactive-preview.md)
 
+- [Multi-parent voice design and seeded discovery](2026-12-03-multi-parent-discovery.md)
+
 ## Raw measurements
 
 - [CPU LiteRT benchmark](benchmarks/2026-12-02-cpu-litert.json)

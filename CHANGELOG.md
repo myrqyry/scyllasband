@@ -57,3 +57,11 @@ compatible; experimental features are explicit.
 
 See [integration guide](docs/integration.md) and
 [Voice Studio guide](docs/voice-studio.md).
+
+### Follow-up: multi-parent voice discovery
+- Two-to-four-parent convex mixtures, independent conditioning vectors,
+  exact endpoint handling, backward-compatible recipe schema 3.
+- Separate mixture editor and seeded Dirichlet discovery, direct
+  audition/favorite/export workflow using the retained preview runtime.
+- Actual static/dynamic PCM parity in English/French, GUI favorite/export
+  qualification; 120 Python tests passed, one existing skip.

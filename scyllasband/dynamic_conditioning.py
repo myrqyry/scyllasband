@@ -12,9 +12,8 @@ import tempfile
 import numpy as np
 
 from .voice_blend import (GRAPH_SHA, MANIFEST_SHA, VOICES, LANGUAGES, _sha,
-                          _require, _pack, _align, _lerp, _row_quantized,
-                          conditioning_weight, blend_record)
-from .voice_studio import check_blend, common_languages, source_voices
+                          _require, _pack, _align, blend_record, blend_rows, blend_quantized)
+from .voice_studio import check_blend, mixture_languages, source_voices
 
 CONTRACT = "scyllasband_preview_conditioning_v1"
 REFERENCE_INPUTS = ["preview_identity","preview_baseline","preview_delta",
@@ -127,19 +126,16 @@ def build_preview_bundle(source, output):
 
 def payload(tables,blend,language):
     check_blend(blend)
-    ai,bi=VOICES.index(blend.a),VOICES.index(blend.b)
     li=LANGUAGES.index(language)
-    a,b=ai*len(LANGUAGES)+li,bi*len(LANGUAGES)+li
     chunks=[]
     for name in WIDTHS:
         if name!="vocoder":
             for i in range(9,14):
                 t=tables[f"{name}_{i}"]
-                w=conditioning_weight(blend,"identity" if i==9 else "prosody")
-                chunks.append(_lerp(t[a],t[b],w).reshape(-1))
+                rows=t.reshape((len(VOICES),len(LANGUAGES),*t.shape[1:]))[:,li]
+                chunks.append(blend_rows(rows,blend,"identity" if i==9 else "prosody").reshape(-1))
         t=tables[name+"_speaker"];s=tables[name+"_scale"]
-        w=conditioning_weight(blend,"vocoder" if name=="vocoder" else "identity")
-        row,scale=_row_quantized(t[ai],t[bi],s[ai],s[bi],w)
+        row,scale=blend_quantized(t,s,blend,"vocoder" if name=="vocoder" else "identity")
         chunks.append(row.astype(np.float32)*scale)
     result=np.concatenate(chunks).astype(np.float32,copy=False)
     _require(result.shape==(2562,) and np.isfinite(result).all(),"Invalid conditioning payload")
@@ -159,7 +155,7 @@ class DynamicPreview:
     def render(self,blend,request,*,alignment=False):
         check_blend(blend)
         language=self.runtime.resolve_language_for_voice(blend.a,request.language)
-        _require(request.voice_id==blend.a and language in common_languages(self.voices,blend.a,blend.b),
+        _require(request.voice_id==blend.a and language in mixture_languages(self.voices,blend),
                  "Preview request must use parent A and a shared locale")
         result=self.runtime.synthesize_conditioned(request,payload(self.tables,blend,language),alignment=alignment)
         result.metadata["preview_blend"]=blend_record(blend)

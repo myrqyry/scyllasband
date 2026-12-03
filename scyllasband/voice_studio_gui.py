@@ -8,8 +8,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import webbrowser
 
-from .voice_blend import Blend, AXES, build_bundle, conditioning_weight
-from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep, describe_blend, render_preview_clip
+from .voice_blend import Blend, Mixture, AXES, build_bundle, conditioning_weight
+from .voice_studio import DesignBook, PreviewSpec, audition, common_languages, source_voices, sweep, describe_blend, render_preview_clip, mixture_languages
 from .studio_preview import ClipCache, LatestPreview, LocalPlayback
 
 
@@ -26,6 +26,7 @@ class Studio:
         self.serial=0
         self.future=None
         self.last_gallery=None
+        self.last_designs={}
         self.preview=None
         self.preview_root=None
         self.dirty=False
@@ -111,6 +112,8 @@ class Studio:
         button(editor,"Compare A / Blend / B",lambda:self.generate(False),row=12,column=0,columnspan=2,sticky="ew",pady=(10,3))
         button(editor,"Generate 5-point sweep",lambda:self.generate(True),row=13,column=0,columnspan=2,sticky="ew",pady=3)
         button(editor,"Add design to collection",self.add_design,row=14,column=0,columnspan=2,sticky="ew",pady=3)
+        button(editor,"Multi-parent voice…",self.open_mixture,row=15,column=0,sticky="ew",pady=3)
+        button(editor,"Discover voices…",self.open_discovery,row=15,column=1,sticky="ew",pady=3)
         book=ttk.LabelFrame(frame,text="Voice collection",padding=12);book.grid(row=1,column=1,sticky="nsew",padx=(8,0))
         book.columnconfigure(0,weight=1);book.rowconfigure(0,weight=1)
         self.listbox=tk.Listbox(book,exportselection=False,height=11,font=("Sans",11),background="#292f3b",foreground="#e5e9f2",selectbackground="#45556c",selectforeground="#ffffff",relief="flat",highlightthickness=0)
@@ -140,6 +143,7 @@ class Studio:
         self.clip_combo.grid(row=3,column=0,sticky="ew",padx=(0,3))
         self.play_gallery=ttk.Button(playback,text="Play clip",command=self.play_selected,state="disabled")
         self.play_gallery.grid(row=3,column=1,sticky="ew")
+        self.save_candidate=button(playback,"Add selected design",self.add_audition_design,row=5,column=0,columnspan=2,sticky="ew",pady=3)
         ttk.Label(playback,textvariable=self.audio_status,wraplength=230).grid(row=4,column=0,columnspan=2,sticky="ew",pady=4)
         ttk.Label(book,text="Export keeps all original voices.",wraplength=250).grid(row=9,column=0,columnspan=2,sticky="ew",pady=4)
         # Invalidate playback when its inputs change; never autoplay
@@ -199,7 +203,11 @@ class Studio:
 
     def add_design(self):
         try:
-            b=self.design()
+            self.store_design(self.design())
+        except ValueError as exc: self.status.set(str(exc))
+
+    def store_design(self,b):
+        try:
             old=[x for x in self.book.blends if x.name==b.name]
             if old and not messagebox.askyesno("Replace design?",f"Replace {b.name} in this collection?",parent=self.root):
                 return
@@ -212,6 +220,8 @@ class Studio:
         selected=self.listbox.curselection()
         if not selected: return
         b=self.book.blends[selected[0]]
+        if isinstance(b,Mixture):
+            self.open_mixture(b);return
         self.name.set(b.name);self.a.set(b.a);self.b.set(b.b);self.weight.set(b.weight*100)
         self.independent.set(any(getattr(b,axis) is not None for axis in AXES))
         for axis in AXES:self.axis_vars[axis].set(conditioning_weight(b,axis)*100)
@@ -363,19 +373,53 @@ class Studio:
         self._ensure_preview()
         return audition(self.bundle,self.library,target,blends,spec,threads=self.threads,preview=self.preview,cache=self.clip_cache)
 
+    def add_audition_design(self):
+        b=self.last_designs.get(self.clip_choice.get())
+        if b is None:self.status.set("Select a custom design, not a trained parent.");return
+        self.store_design(b)
+
+    def spec_for_locale(self,locale):
+        return PreviewSpec(self.text.get("1.0","end-1c"),locale,int(self.seed.get()),int(self.steps.get()),float(self.speed.get()))
+
+    def open_mixture(self,initial=None):
+        from .mixture_gui import MixtureEditor
+        self.invalidate_quick()
+        result=MixtureEditor(self.root,self.voices,initial,self.language.get()).show()
+        if result is None:return
+        action,b,locale=result
+        if action=="save":self.store_design(b);return
+        try:self.generate_designs([b],self.spec_for_locale(locale))
+        except (ValueError,tk.TclError) as exc:self.status.set(str(exc))
+
+    def open_discovery(self):
+        from .mixture_gui import DiscoveryEditor
+        self.invalidate_quick()
+        result=DiscoveryEditor(self.root,self.voices,self.language.get()).show()
+        if result is None:return
+        locale,rows=result
+        try:self.generate_designs(rows,self.spec_for_locale(locale))
+        except (ValueError,tk.TclError) as exc:self.status.set(str(exc))
+
     def generate(self,is_sweep):
         try:
             design=self.design();spec=self.preview_spec()
             blends=sweep(design.name,design.a,design.b,design=design,axis=self.sweep_axis.get()) if is_sweep else [design]
         except (ValueError,tk.TclError) as exc:self.status.set(str(exc));return
+        self.generate_designs(blends,spec)
+
+    def generate_designs(self,blends,spec):
+        if self.future is not None:return
+        for blend in DesignBook(blends).blends:
+            spec.validate(mixture_languages(self.voices,blend))
         self.serial+=1
         target=Path(self.session.name)/f"audition-{self.serial}"
         def done(path):
             self.last_gallery=path
+            self.last_designs={b.name:b for b in blends}
             clips=[p.stem for p in path.glob("*.wav")]
             self.clip_combo.configure(values=sorted(clips))
             self.clip_choice.set(blends[0].name)
-            self.status.set(f"Audition ready: {len(blends)} blend(s), plus both original parents. Select a clip to play or open the gallery.")
+            self.status.set(f"Audition ready: {len(blends)} blend(s), plus the original parents. Select a clip to play or open the gallery.")
         self.start("Generating local speech; the window remains responsive…",
             lambda:self._preview_audition(target,blends,spec),done)
 

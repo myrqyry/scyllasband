@@ -40,6 +40,57 @@ class Blend:
 AXES = ("identity", "prosody", "vocoder")
 
 
+@dataclass(frozen=True)
+class Mixture:
+    name: str
+    parents: tuple[str, ...]
+    weights: tuple[float, ...]
+    identity: tuple[float, ...] | None = None
+    prosody: tuple[float, ...] | None = None
+    vocoder: tuple[float, ...] | None = None
+
+    def __post_init__(self):
+        for key in ("parents","weights",*AXES):
+            value=getattr(self,key)
+            if value is None and key in AXES:
+                continue
+            if not isinstance(value,(tuple,list)):
+                raise ValueError("Mixture fields must be arrays")
+            object.__setattr__(self,key,tuple(value))
+
+    @property
+    def a(self):
+        return self.parents[0]
+
+
+def parents_of(blend):
+    return blend.parents if isinstance(blend,Mixture) else (blend.a,blend.b)
+
+
+def parent_weights(blend,axis):
+    if axis not in AXES:
+        raise ValueError("Unknown conditioning axis")
+    if isinstance(blend,Mixture):
+        value=getattr(blend,axis)
+        return blend.weights if value is None else value
+    w=conditioning_weight(blend,axis)
+    return (1-w,w)
+
+
+def validate_parents(blend):
+    parents=parents_of(blend)
+    if not 2<=len(parents)<=4 or any(not isinstance(v,str) or v not in VOICES for v in parents) or len(set(parents))!=len(parents):
+        raise ValueError("Select two to four distinct trained voices")
+    validate_weights(blend)
+
+
+def recipe_schema(blends):
+    if any(isinstance(b,Mixture) for b in blends):
+        return 3
+    return 2 if any(any(getattr(b,axis) is not None for axis in AXES) for b in blends) else 1
+
+
+
 def conditioning_weight(blend, axis):
     if axis not in AXES:
         raise ValueError("Unknown conditioning axis")
@@ -48,6 +99,11 @@ def conditioning_weight(blend, axis):
 
 
 def validate_weights(blend):
+    if isinstance(blend,Mixture):
+        for weights in (blend.weights,*(parent_weights(blend,axis) for axis in AXES)):
+            if len(weights)!=len(blend.parents) or any(isinstance(w,bool) or not isinstance(w,(int,float)) or not math.isfinite(w) or not 0<=w<=1 for w in weights) or not math.isclose(math.fsum(weights),1,abs_tol=1e-12,rel_tol=0):
+                raise ValueError("Each mixture weight vector must be finite, nonnegative and sum to one")
+        return
     for value in (blend.weight, *(conditioning_weight(blend, axis) for axis in AXES)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
             raise ValueError("Conditioning weights must be finite in [0,1]")
@@ -92,6 +148,42 @@ def _row_quantized(a, b, sa, sb, weight):
     x = _lerp(a.astype(np.float32)*sa, b.astype(np.float32)*sb, weight)
     scale = np.float32(max(float(np.max(np.abs(x)))/127, np.finfo(np.float32).tiny))
     return np.clip(np.rint(x/scale), -127, 127).astype(np.int8), scale
+
+
+def mix_rows(rows, weights):
+    """Preserve one-hot and legacy two-parent interpolation exactly."""
+    active=[(i,w) for i,w in enumerate(weights) if w]
+    if len(active)==1:
+        return rows[active[0][0]].copy()
+    if len(active)==2:
+        return _lerp(rows[active[0][0]],rows[active[1][0]],active[1][1])
+    result=np.zeros_like(rows[0],dtype=np.float64)
+    for i,w in active:
+        result+=w*rows[i].astype(np.float64)
+    return result.astype(np.float32)
+
+
+def mix_quantized(rows, scales, weights):
+    active=[(i,w) for i,w in enumerate(weights) if w]
+    if len(active)==1:
+        i=active[0][0]
+        return rows[i].copy(),scales[i]
+    if len(active)==2:
+        i,j=active[0][0],active[1][0]
+        return _row_quantized(rows[i],rows[j],scales[i],scales[j],active[1][1])
+    x=mix_rows(rows.astype(np.float32)*scales[:,None],weights)
+    scale=np.float32(max(float(np.max(np.abs(x)))/127,np.finfo(np.float32).tiny))
+    return np.clip(np.rint(x/scale),-127,127).astype(np.int8),scale
+
+
+def blend_rows(rows,blend,axis):
+    indices=[VOICES.index(v) for v in parents_of(blend)]
+    return mix_rows(rows[indices],parent_weights(blend,axis))
+
+
+def blend_quantized(rows,scales,blend,axis):
+    indices=[VOICES.index(v) for v in parents_of(blend)]
+    return mix_quantized(rows[indices],scales[indices],parent_weights(blend,axis))
 
 
 def _pack(model):
@@ -154,7 +246,7 @@ def _rewrite_graph(source, target, name, blends):
                 values=np.frombuffer(raw(t.buffer),dtype="<f4").reshape(shape)
                 shaped=values.reshape((len(VOICES),len(LANGUAGES),*shape[1:]))
                 axis = "identity" if i == 9 else "prosody"
-                extra=[_lerp(shaped[VOICES.index(b.a)],shaped[VOICES.index(b.b)],conditioning_weight(b,axis)) for b in blends]
+                extra=[blend_rows(shaped,b,axis) for b in blends]
                 expanded=np.concatenate([shaped,*[x[None,...] for x in extra]],axis=0).reshape((rows+n*len(LANGUAGES),*shape[1:]))
                 replace(t.buffer,expanded.astype("<f4",copy=False).tobytes())
                 t.shape=np.array(expanded.shape,dtype=np.int32)
@@ -175,8 +267,7 @@ def _rewrite_graph(source, target, name, blends):
                  and np.all(q.zeroPoint==0) and np.isfinite(q.scale).all() and np.all(q.scale>0)
                  and q.min is None and q.max is None and q.details is None,"Unexpected speaker embedding quantization")
         values=np.frombuffer(raw(t.buffer),dtype=np.int8).reshape(t.shape)
-        rows_and_scales=[_row_quantized(values[VOICES.index(b.a)],values[VOICES.index(b.b)],
-                        q.scale[VOICES.index(b.a)],q.scale[VOICES.index(b.b)],conditioning_weight(b,"vocoder" if name=="vocoder" else "identity")) for b in blends]
+        rows_and_scales=[blend_quantized(values,q.scale,b,"vocoder" if name=="vocoder" else "identity") for b in blends]
         expanded=np.concatenate([values,np.stack([r[0] for r in rows_and_scales])])
         replace(t.buffer,expanded.tobytes())
         t.shape=np.array(expanded.shape,dtype=np.int32)
@@ -239,9 +330,8 @@ def build_bundle(source, output, blends):
     parents={v["id"]:v for v in manifest["voices"]}
     for b in blends:
         _require(isinstance(b.name,str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",b.name) and b.name not in used,"Invalid or duplicate blend ID")
-        _require(b.a in parents and b.b in parents and b.a!=b.b,"Select two distinct original voices")
-        validate_weights(b)
-        common=[v for v in parents[b.a]["languages"] if v in parents[b.b]["languages"]]
+        validate_parents(b)
+        common=[v for v in parents[b.a]["languages"] if all(v in parents[p]["languages"] for p in parents_of(b))]
         _require(bool(common),"Parents share no supported languages")
         used.add(b.name)
         default=parents[b.a]["default_language"]
@@ -262,7 +352,7 @@ def build_bundle(source, output, blends):
         (staged/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         (staged/"assets/voices.json").write_text(json.dumps(index,indent=2)+"\n")
         (staged/"voice_blends.json").write_text(json.dumps({
-            "schema":2 if any(any(getattr(b,axis) is not None for axis in AXES) for b in blends) else 1,"experimental":True,"method":"linear-conditioning-table-interpolation",
+            "schema":recipe_schema(blends),"experimental":True,"method":"linear-conditioning-table-interpolation",
             "source_manifest_sha256":MANIFEST_SHA,"source_graphs":GRAPH_SHA,"graphs":graph_report,
             "blends":[blend_record(b) for b in blends]},indent=2)+"\n")
         validate_bundle_layout(staged)

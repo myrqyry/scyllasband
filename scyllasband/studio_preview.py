@@ -4,16 +4,16 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from .voice_blend import AXES, conditioning_weight
+from .voice_blend import AXES, parents_of, parent_weights
 
 
 def clip_key(spec, blend):
-    ratios=tuple(conditioning_weight(blend,axis) for axis in AXES)
-    if ratios==(0,0,0):
-        return spec,("parent",blend.a)
-    if ratios==(1,1,1):
-        return spec,("parent",blend.b)
-    return spec,(blend.a,blend.b,ratios)
+    parents=parents_of(blend)
+    ratios=tuple(parent_weights(blend,axis) for axis in AXES)
+    for i,v in enumerate(parents):
+        if all(row[i]==1 and all(w==0 for j,w in enumerate(row) if j!=i) for row in ratios):
+            return spec,("parent",v)
+    return spec,(parents,ratios)
 
 
 class ClipCache:

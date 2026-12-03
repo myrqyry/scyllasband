@@ -266,7 +266,7 @@ Upstream release checks include export parity against PyTorch, end-to-end compar
 
 Known limitations include occasional pronunciation errors, occasional roughness on fast, wide pitch movements in some voices, and limited strong anger or sadness. No arbitrary-speaker cloning is provided.
 
-See [the model card](MODEL_CARD.md) for the official model contract. Branch-specific verification includes 23 native CTest suites and 117 Python unittest cases (116 passed, one existing skip) at the latest implementation checkpoint; real model, physical Android, TCP service and Xvfb Studio qualification are documented in [the engineering index](docs/engineering/README.md). Apple wrapper additions are source-only until compiled against an Apple SDK. No claim of complete cross-platform qualification.
+See [the model card](MODEL_CARD.md) for the official model contract. Branch-specific verification includes 23 native CTest suites and 121 Python unittest cases (120 passed, one existing skip) at the latest implementation checkpoint; real model, physical Android, TCP service and Xvfb Studio qualification are documented in [the engineering index](docs/engineering/README.md). Apple wrapper additions are source-only until compiled against an Apple SDK. No claim of complete cross-platform qualification.
 
 ## Repository structure
 
@@ -479,3 +479,10 @@ if the parent recordings are cached. On Linux, an existing paplay,
 pw-play or aplay executable is used; the offline gallery remains
 available if playback fails. See
 [interactive preview qualification](docs/engineering/2026-12-03-studio-interactive-preview.md).
+
+Voice Studio also supports **multi-parent mixtures and seeded discovery**:
+combine two to four trained voices, use independent convex weight vectors,
+and audition randomly sampled compatible candidates. Save favorites as
+schema-3 recipes and export them as ordinary static bundles. Older recipe
+formats and the two-parent editor remain supported. See the
+[multi-parent workflow](docs/voice-studio.md#multi-parent-mixtures-and-discovery).

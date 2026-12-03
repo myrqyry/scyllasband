@@ -16,7 +16,7 @@ import wave
 
 import numpy as np
 
-from .voice_blend import Blend, VOICES, MANIFEST_SHA, AXES, _sha, build_bundle, blend_record, validate_weights, conditioning_weight
+from .voice_blend import Blend, Mixture, parents_of, parent_weights, validate_parents, recipe_schema, VOICES, MANIFEST_SHA, AXES, _sha, build_bundle, blend_record, conditioning_weight
 
 
 def common_languages(voices, a, b):
@@ -25,13 +25,34 @@ def common_languages(voices, a, b):
     return [lang for lang in voices[a]["languages"] if lang in voices[b]["languages"]]
 
 
+def mixture_languages(voices,blend):
+    validate_parents(blend)
+    parents=parents_of(blend)
+    return [v for v in voices[parents[0]]["languages"] if all(v in voices[p]["languages"] for p in parents)]
+
+
+def discover_voices(voices,language,*,count=6,parent_count=3,seed=5,alpha=1):
+    if type(count) is not int or not 1<=count<=12 or type(parent_count) is not int or not 2<=parent_count<=4:
+        raise ValueError("Use 1–12 candidates with 2–4 parents")
+    if type(seed) is not int or not 0<=seed<2**32 or alpha not in (.25,1,4) or isinstance(alpha,bool):
+        raise ValueError("Invalid discovery seed or concentration")
+    eligible=[v for v in VOICES if v in voices and language in voices[v]["languages"]]
+    if len(eligible)<parent_count:
+        raise ValueError("Too few compatible trained voices")
+    rng=np.random.Generator(np.random.PCG64(seed))
+    designs=[]
+    for i in range(count):
+        parents=tuple(sorted(rng.choice(eligible,parent_count,replace=False).tolist(),key=VOICES.index))
+        weights=tuple(rng.dirichlet([alpha]*parent_count).tolist())
+        designs.append(Mixture(f"discover-{seed}-{i+1:02}",parents,weights))
+    return list(DesignBook(designs).blends)
+
+
 def check_blend(b):
     if (not isinstance(b.name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",b.name)
             or b.name in VOICES):
         raise ValueError("Use a new voice ID (lowercase letters, digits, _ or -)")
-    if b.a not in VOICES or b.b not in VOICES or b.a == b.b:
-        raise ValueError("Select two distinct trained voices")
-    validate_weights(b)
+    validate_parents(b)
 
 
 class DesignBook:
@@ -54,11 +75,11 @@ class DesignBook:
             raise ValueError("Recipe file is too large")
         try:
             doc=json.loads(path.read_text(encoding="utf-8"))
-            if set(doc)!={"schema","blends"} or doc["schema"] not in (1,2) or not isinstance(doc["blends"],list):
+            if set(doc)!={"schema","blends"} or doc["schema"] not in (1,2,3) or not isinstance(doc["blends"],list):
                 raise ValueError("Unsupported recipe format")
             if doc["schema"] == 1 and any(set(row)!={"name","a","b","weight"} for row in doc["blends"]):
                 raise ValueError("Invalid legacy recipe")
-            return cls(Blend(**row) for row in doc["blends"])
+            return cls(Mixture(**row) if doc["schema"]==3 and "parents" in row else Blend(**row) for row in doc["blends"])
         except (TypeError,KeyError,AttributeError) as exc:
             raise ValueError("Invalid recipe file") from exc
 
@@ -69,7 +90,7 @@ class DesignBook:
         with tempfile.TemporaryDirectory(prefix=".scylla-recipe-",dir=path.parent) as tmp:
             staged=Path(tmp)/"recipe.json"
             rows=[blend_record(b) for b in self.blends]
-            schema=2 if any(set(row)&set(AXES) for row in rows) else 1
+            schema=recipe_schema(self.blends)
             staged.write_text(json.dumps({"schema":schema,"blends":rows},indent=2)+"\n",encoding="utf-8")
             import os
             os.link(staged,path)
@@ -91,6 +112,12 @@ def sweep(name,a,b,count=5,*,design=None,axis="linked"):
 
 
 def describe_blend(b):
+    if isinstance(b,Mixture):
+        def describe(axis):
+            return " / ".join(f"{v} {w*100:.1f}%" for v,w in zip(b.parents,parent_weights(b,axis)))
+        if all(getattr(b,axis) is None for axis in AXES):
+            return describe("identity")
+        return " · ".join(f"{axis}: {describe(axis)}" for axis in AXES)
     if all(getattr(b,axis) is None for axis in AXES):
         return f"{b.a} {(1-b.weight)*100:.1f}% · {b.b} {b.weight*100:.1f}%"
     return f"{b.a} / {b.b} · B: " + " · ".join(f"{axis} {conditioning_weight(b,axis)*100:g}%" for axis in AXES)
@@ -108,7 +135,7 @@ class PreviewSpec:
         if not isinstance(self.text,str) or not self.text.strip() or len(self.text)>500 or "\0" in self.text:
             raise ValueError("Enter 1–500 characters of speech")
         if self.language not in languages:
-            raise ValueError("Language must be shared by the two parents")
+            raise ValueError("Language must be shared by the parents")
         if type(self.seed) is not int or not 0<=self.seed<=2**32-1:
             raise ValueError("Seed must be a uint32")
         if type(self.steps) is not int or not 1<=self.steps<=16:
@@ -136,7 +163,7 @@ def render_preview_clip(preview,blend,spec,path,*,cache=None):
     from .runtime import SynthesisRequest
     from .studio_preview import clip_key
     check_blend(blend)
-    spec.validate(common_languages(preview.voices,blend.a,blend.b))
+    spec.validate(mixture_languages(preview.voices,blend))
     key=clip_key(spec,blend)
     data=cache.get(key) if cache is not None else None
     if data is not None:
@@ -183,8 +210,8 @@ def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, 
     voices=source_voices(bundle)
     parents=[]
     for b in book.blends:
-        spec.validate(common_languages(voices,b.a,b.b))
-        for v in (b.a,b.b):
+        spec.validate(mixture_languages(voices,b))
+        for v in parents_of(b):
             if v not in parents: parents.append(v)
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".scylla-audition-",dir=output.parent) as tmp:
@@ -193,7 +220,7 @@ def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, 
         clips=parents+[b.name for b in book.blends]
         # A / candidate(s) / B in the comparison gallery when a single
         # parent pair is used, including sweeps.
-        if len(parents)==2 and all((b.a,b.b)==(parents[0],parents[1]) for b in book.blends):
+        if len(parents)==2 and all(parents_of(b)==tuple(parents) for b in book.blends):
             clips=[parents[0],*[b.name for b in book.blends],parents[1]]
         def request(voice):
             return SynthesisRequest(spec.text,voice,language=spec.language,seed=spec.seed,
@@ -209,8 +236,9 @@ def audition(bundle, library, output, blends, spec, *, threads=2, preview=None, 
             for voice in clips:
                 b=designs.get(voice)
                 if b is None:
-                    pair=next(b for b in book.blends if voice in (b.a,b.b))
-                    b=Blend("preview-parent",pair.a,pair.b,float(voice==pair.b))
+                    pair=next(b for b in book.blends if voice in parents_of(b))
+                    ps=parents_of(pair)
+                    b=Mixture("preview-parent",ps,tuple(float(v==voice) for v in ps))
                 render_preview_clip(preview,b,spec,staged/(voice+".wav"),cache=cache)
         book.save(staged/"design.json")
         (staged/"preview.json").write_text(json.dumps(asdict(spec),indent=2)+"\n",encoding="utf-8")
