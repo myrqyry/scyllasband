@@ -60,6 +60,8 @@ class StreamOptions:
     seed: int | None = None
     temperature: float = 1.0
     pause_ms: float = 0.0          # extra silence where the voice, language or delivery changes
+    punctuation_pause_ms: float = 0.0  # opt-in model-duration floor for punctuation silences
+    expand_delivery_range: bool = False
 
 
 SENTENCE_END = frozenset({"<end_stmt>", "<end_question>", "<end_exclaim>", "<ellipsis>"})
@@ -81,11 +83,14 @@ def synthesize_plan_stream(engine: Engine, plan: SynthesisPlan, options: StreamO
     previous_chain: str | None = None
     for chain in _chains(plan.chunks):
         stream = _ChainStream(engine, chain)
-        values, present, _ = delivery_tensors(chain[0].delivery)
+        values, present, _ = delivery_tensors(chain[0].delivery,
+                                               expand_range=chain[0].expand_delivery_range)
         tail: np.ndarray | None = None
         start = 0
         while True:
-            end, sentence, durations = _next_target(engine, stream, start, spoken == 0, (values, present), options.speed)
+            end, sentence, durations = _next_target(engine, stream, start, spoken == 0,
+                                                    (values, present), options.speed,
+                                                    options.punctuation_pause_ms)
             chunk = stream.target_chunk(start, end)
             seed = None if options.seed is None else int(options.seed) + chunk.index
             yield StreamingEvent(type="chunk_started", chunk=chunk)
@@ -218,14 +223,16 @@ class _ChainStream:
 
 
 def _next_target(engine: Engine, stream: _ChainStream, start: int, first: bool,
-                 delivery: tuple[np.ndarray, np.ndarray], speed: float) -> tuple[int, Sentence, list[int]]:
+                 delivery: tuple[np.ndarray, np.ndarray], speed: float,
+                 punctuation_pause_ms: float = 0.0) -> tuple[int, Sentence, list[int]]:
     """The end of the next target, its sentence and durations."""
     shortest, longest = engine.min_target_frames, engine.max_target_frames
     voice, language = engine.voice_index(stream.chunks[0].voice), engine.language_index(stream.chunks[0].language)
 
     def measure(end: int) -> tuple[Sentence, list[int]]:
         sentence = stream.sentence(start, end)
-        return sentence, engine.durations(sentence, voice=voice, language=language, delivery=delivery, speed=speed)
+        return sentence, engine.durations(sentence, voice=voice, language=language, delivery=delivery,
+                                          speed=speed, punctuation_pause_ms=punctuation_pause_ms)
 
     window = FIRST_WINDOW_PHONES if first else WINDOW_PHONES
     while True:
@@ -238,8 +245,8 @@ def _next_target(engine: Engine, stream: _ChainStream, start: int, first: bool,
                 and all(kind not in SENTENCE_STOPS for _, kind in stops)):
             window *= 2                 # no sentence end in view yet: widen before measuring
             continue
-        _, durations = measure(stops[-1][0])
-        reach = np.cumsum(durations)
+        measured_sentence, measured_durations = measure(stops[-1][0])
+        reach = np.cumsum(measured_durations)
         frames = {i: int(reach[i - start]) for i, _ in stops}
         # The first target widens its window until a sentence end past the minimum is in view.
         if not first or window >= WINDOW_PHONES or stream.at_end(stops[-1][0]) or any(
@@ -253,7 +260,9 @@ def _next_target(engine: Engine, stream: _ChainStream, start: int, first: bool,
             break
     while True:
         end = _choose(candidates, frames, first, shortest, longest)
-        sentence, durations = measure(end)
+        # The final window measurement used exactly the same sentence and context.
+        sentence, durations = ((measured_sentence, measured_durations)
+                               if end == stops[-1][0] else measure(end))
         earlier = [c for c in candidates if c[0] < end]
         if sum(durations) <= longest or not earlier:
             return end, sentence, durations

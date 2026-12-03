@@ -214,6 +214,7 @@ def normalizer_cases() -> list[dict]:
               "e-mail, X-ray, T-shirt and A - B.", "Café café 2024-03-07.", "It's 3.14159 or 2,718.28 or 1,000,000.", "x = 5 and 20°",
               "12345678901234567890123 and ٣٤", "D.J. Stumpy charged $99.99. I met J.K. Rowling.", "He moved to the U.S. Then he left.",
               "She lives in the U.S.", 'Call me at 9 a.m. "Sure," he said.']
+    corpus.extend(["* * * * * The Pool of Tears. It was *very* odd.*", "one*two **three**", "one*-*two"])
     cases = []
     for language in ("en_us", "en_gb", "es", "it", "fr", "de", "vi"):
         for text in corpus:
@@ -222,7 +223,13 @@ def normalizer_cases() -> list[dict]:
 
 
 def unicode_cases() -> list[dict]:
+    # Match the native table generator's pinned Unicode baseline.
+    if unicodedata.unidata_version != "15.0.0":
+        raise RuntimeError("Regenerate Unicode fixtures using CPython 3.12 (Unicode 15.0.0)")
     samples = ["ÀÉÎÕÜ Ñ İstanbul ΣΑΣ Москва ẞ", "é Å Å ẛ̣ q̣̇ 각", "Việt Nam"]
+    # Unicode 15 Nag Mundari combining marks must be canonically ordered.
+    samples.extend(["\U0001e4d0\U0001e4ec\U0001e4ed\U0001e4ee\U0001e4ef",
+                    "\U0001e4ec\U0001e4ee", "a\U0001e4ec\u0323"])
     return [dict(text=text, lower=text.lower(), nfc=unicodedata.normalize("NFC", text)) for text in samples]
 
 

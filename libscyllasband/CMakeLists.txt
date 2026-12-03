@@ -107,7 +107,8 @@ if(_scyllasband_sdk_include)
 endif()
 # C and C++ only: swiftc takes neither NAME=value definitions nor clang's floating-point flags.
 target_compile_definitions(scyllasband_core PUBLIC $<$<COMPILE_LANGUAGE:C,CXX,OBJCXX>:${_scyllasband_backend_define};SCYLLASBAND_BUILDING>)
-target_link_libraries(scyllasband_core PUBLIC "${_scyllasband_sdk_library}" ${CMAKE_DL_LIBS})
+find_package(Threads REQUIRED)
+target_link_libraries(scyllasband_core PUBLIC "${_scyllasband_sdk_library}" ${CMAKE_DL_LIBS} Threads::Threads)
 set_target_properties(scyllasband_core PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden
@@ -148,6 +149,10 @@ endif()
 if(SCYLLASBAND_BUILD_TESTS)
     include(CTest)
     if(BUILD_TESTING)
+        add_executable(scyllasband_g2p_cache_test tests/g2p_cache_test.cpp)
+        target_include_directories(scyllasband_g2p_cache_test PRIVATE src)
+        target_compile_features(scyllasband_g2p_cache_test PRIVATE cxx_std_17)
+        add_test(NAME scyllasband_g2p_cache COMMAND scyllasband_g2p_cache_test)
         add_executable(scyllasband_unit_test tests/scyllasband_unit_test.cpp)
         target_link_libraries(scyllasband_unit_test PRIVATE scyllasband_core)
         set_target_properties(scyllasband_unit_test PROPERTIES BUILD_RPATH "${_scyllasband_sdk_library_dir}")
@@ -160,7 +165,83 @@ if(SCYLLASBAND_BUILD_TESTS)
         # build's flavor) and SCYLLASBAND_PARITY_PYTHON (an interpreter with numpy and onnxruntime or ai-edge-litert).
         set(SCYLLASBAND_PARITY_BUNDLE "" CACHE PATH "Bundle for the parity test")
         set(SCYLLASBAND_PARITY_PYTHON "" CACHE FILEPATH "Python for the parity test")
+        if(SCYLLASBAND_PARITY_BUNDLE AND SCYLLASBAND_BACKEND STREQUAL "litert")
+            add_executable(scyllasband_litert_binding_test tests/litert_binding_test.cpp)
+            target_link_libraries(scyllasband_litert_binding_test PRIVATE scyllasband_core)
+            set_target_properties(scyllasband_litert_binding_test PROPERTIES BUILD_RPATH "${_scyllasband_sdk_library_dir}")
+            add_test(NAME scyllasband_litert_binding
+                     COMMAND scyllasband_litert_binding_test "${SCYLLASBAND_PARITY_BUNDLE}")
+            set_tests_properties(scyllasband_litert_binding PROPERTIES TIMEOUT 3600)
+            add_executable(scyllasband_litert_cancel_test tests/litert_cancel_test.cpp)
+            target_link_libraries(scyllasband_litert_cancel_test PRIVATE scyllasband_core)
+            set_target_properties(scyllasband_litert_cancel_test PROPERTIES BUILD_RPATH "${_scyllasband_sdk_library_dir}")
+            add_test(NAME scyllasband_litert_cancel COMMAND scyllasband_litert_cancel_test "${SCYLLASBAND_PARITY_BUNDLE}")
+            set_tests_properties(scyllasband_litert_cancel PROPERTIES TIMEOUT 120)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+                add_executable(scyllasband_litert_pipeline_test tests/litert_pipeline_test.cpp)
+                target_link_libraries(scyllasband_litert_pipeline_test PRIVATE scyllasband_core)
+                set_target_properties(scyllasband_litert_pipeline_test PROPERTIES BUILD_RPATH "${_scyllasband_sdk_library_dir}")
+                add_test(NAME scyllasband_litert_pipeline
+                         COMMAND scyllasband_litert_pipeline_test "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_litert_pipeline PROPERTIES TIMEOUT 180)
+            endif()
+        endif()
         if(SCYLLASBAND_PARITY_BUNDLE AND SCYLLASBAND_PARITY_PYTHON)
+            if(SCYLLASBAND_BACKEND STREQUAL "litert" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_test(NAME scyllasband_litert_model_regions
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/model_regions_test.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_litert_model_regions PROPERTIES TIMEOUT 180)
+            endif()
+            if(SCYLLASBAND_BACKEND STREQUAL "litert" AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+               AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+                add_test(NAME scyllasband_prepare_graphs
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/prepare_graphs_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_prepare_graphs PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
+                add_test(NAME scyllasband_graph_profile
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_graph_profile PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
+                if(TARGET scyllasband_speak)
+                    add_test(NAME scyllasband_python_native
+                             COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python_native_harness.py"
+                                     --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}"
+                                     --cli "$<TARGET_FILE:scyllasband_speak>")
+                    set_tests_properties(scyllasband_python_native PROPERTIES
+                        ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
+                endif()
+                add_test(NAME scyllasband_litert_cache
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cache_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}"
+                                 --sdk-library "${_scyllasband_sdk_library}")
+                set_tests_properties(scyllasband_litert_cache PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
+            endif()
+            if(SCYLLASBAND_BACKEND STREQUAL "litert")
+                add_test(NAME scyllasband_viseme_profiles
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/viseme_profiles_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_viseme_profiles PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
+                add_test(NAME scyllasband_alignment
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/alignment_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_alignment PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 180)
+                add_test(NAME scyllasband_records_parity
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/records_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_records_parity PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 3600)
+                add_test(NAME scyllasband_pause_parity
+                         COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/pause_harness.py"
+                                 --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")
+                set_tests_properties(scyllasband_pause_parity PROPERTIES
+                    ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/.." TIMEOUT 3600)
+            endif()
             add_test(NAME scyllasband_parity
                      COMMAND "${SCYLLASBAND_PARITY_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_harness.py"
                              --library "$<TARGET_FILE:scyllasband_native>" --bundle "${SCYLLASBAND_PARITY_BUNDLE}")

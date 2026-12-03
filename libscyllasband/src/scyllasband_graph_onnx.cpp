@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 
 namespace scyllasband {
@@ -36,7 +37,9 @@ public:
         Ort::SessionOptions options;
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
         if (threads > 0) options.SetIntraOpNumThreads(threads);
-        session_ = std::make_unique<Ort::Session>(environment(), path.c_str(), options);
+        // Ort::Session expects ORTCHAR_T (wchar_t on Windows, char on POSIX).
+        const std::filesystem::path model_path = std::filesystem::u8path(path);
+        session_ = std::make_unique<Ort::Session>(environment(), model_path.c_str(), options);
         Ort::AllocatorWithDefaultOptions allocator;
         std::vector<std::string> session_inputs;
         for (std::size_t i = 0; i < session_->GetInputCount(); ++i) {

@@ -1,0 +1,3108 @@
+{
+  "schema": 1,
+  "date": "2026-12-02",
+  "cpu": "AMD Ryzen 7 7700",
+  "threads": 2,
+  "seed": 5,
+  "steps": 4,
+  "sampler": "heun",
+  "note": "Separate processes, no forced page cache eviction or randomized pairing; compare within native implementation.",
+  "runs": {
+    "before": {
+      "schema": 1,
+      "preopen": null,
+      "phases": {
+        "novel": [
+          {
+            "plan_ms": 0.6347400048980489,
+            "first_audio_ms": 1335.4955230024643,
+            "total_ms": 1335.8648640059982,
+            "samples": 76800,
+            "sample_rate": 24000,
+            "audio_seconds": 3.2,
+            "audio_events": 1,
+            "rtf": 0.41745777000187445,
+            "pcm_sha256": "a2afac8e21f0220c09d63f55ada88217405e4cd218943bd10a4cc34a3a254ce3",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 15.41268,
+                "run_ms": 31.978576
+              },
+              "g2p": {
+                "opens": 1,
+                "runs": 4,
+                "open_ms": 33.905678,
+                "run_ms": 190.371105
+              },
+              "vector_context_encoder": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 9.630157,
+                "run_ms": 34.468317
+              },
+              "vector_estimator_256": {
+                "opens": 1,
+                "runs": 8,
+                "open_ms": 439.849767,
+                "run_ms": 325.769613
+              },
+              "vocoder_256": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 197.684475,
+                "run_ms": 54.24228
+              }
+            }
+          },
+          {
+            "plan_ms": 0.26521900144871324,
+            "first_audio_ms": 362.18092100170907,
+            "total_ms": 362.4330659949919,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.14397499973318006,
+            "pcm_sha256": "1a1d7e044ac059f91bdba7cfdf76a25bcb8205ef104a60fbd8252a88347bb54b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.183685
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 96.6247
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.704281
+              },
+              "vector_estimator_128": {
+                "opens": 1,
+                "runs": 8,
+                "open_ms": 0.024485,
+                "run_ms": 195.475957
+              },
+              "vocoder_128": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 0.014958,
+                "run_ms": 15.059709
+              }
+            }
+          },
+          {
+            "plan_ms": 0.21814200590597466,
+            "first_audio_ms": 347.9421150041162,
+            "total_ms": 348.19801700359676,
+            "samples": 58880,
+            "sample_rate": 24000,
+            "audio_seconds": 2.453333333333333,
+            "audio_events": 1,
+            "rtf": 0.14192853953950957,
+            "pcm_sha256": "4f1fed84cdf085a2b3989aec5d4cea0a681b189759117880ec4332f8f4bad688",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.457977
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 95.12794
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.125194
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 194.81611700000002
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.424848
+              }
+            }
+          },
+          {
+            "plan_ms": 0.24130499514285475,
+            "first_audio_ms": 517.8098899996257,
+            "total_ms": 518.0758200003766,
+            "samples": 68608,
+            "sample_rate": 24000,
+            "audio_seconds": 2.8586666666666667,
+            "audio_events": 1,
+            "rtf": 0.18122988106356455,
+            "pcm_sha256": "6c8ea25e5ed95d868257d75e908707a652c924f09773d9c187682a9bdfdfcfa5",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 29.755718
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 98.548539
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 18.109904
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 341.448176
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 28.705662
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23298899759538472,
+            "first_audio_ms": 440.33425099769374,
+            "total_ms": 440.6050609977683,
+            "samples": 61440,
+            "sample_rate": 24000,
+            "audio_seconds": 2.56,
+            "audio_events": 1,
+            "rtf": 0.17211135195225324,
+            "pcm_sha256": "7983d603a1c62b3dcac286fef16fee503f98601493e8ebf77489187746110803",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.776535
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 189.938661
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.78704
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 192.44590200000002
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.22465
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23348999820882455,
+            "first_audio_ms": 457.6437750001787,
+            "total_ms": 457.8888370015193,
+            "samples": 48128,
+            "sample_rate": 24000,
+            "audio_seconds": 2.005333333333333,
+            "audio_events": 1,
+            "rtf": 0.22833552377070446,
+            "pcm_sha256": "8eedde0ad2e83ce812597b7298295fed5cda64dee67a04a6e1fc0e0cffbeeacc",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 33.37877
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 191.55468
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.596299
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 201.851631
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.120038
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2261970003019087,
+            "first_audio_ms": 344.35219199804123,
+            "total_ms": 344.6848259991384,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.136924586599234,
+            "pcm_sha256": "ffe0ebb36ba10b54430d0f3b90412b49b8de979918436c343595ca72ba29660b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.792315
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 96.77452
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 17.799151
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.07425800000004
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.911392
+              }
+            }
+          },
+          {
+            "plan_ms": 0.28287100576562807,
+            "first_audio_ms": 321.26591100677615,
+            "total_ms": 321.52274400141323,
+            "samples": 57344,
+            "sample_rate": 24000,
+            "audio_seconds": 2.3893333333333335,
+            "audio_events": 1,
+            "rtf": 0.1345658805809486,
+            "pcm_sha256": "9c64e2a2cfc216880c362d09bac28174d36b08837463bd5e2f0d0892dc9258b4",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.492953
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 74.425891
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.598628
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.690523
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.014703
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2552009973442182,
+            "first_audio_ms": 504.80054700165056,
+            "total_ms": 921.0668680025265,
+            "samples": 100352,
+            "sample_rate": 24000,
+            "audio_seconds": 4.181333333333333,
+            "audio_events": 2,
+            "rtf": 0.2202806603960124,
+            "pcm_sha256": "9cbc326701e03bb4659fed40ceba34f109af92f0e3d1f3dd80368f0ad14bfe6c",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 3,
+                "open_ms": 0.0,
+                "run_ms": 78.44517400000001
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 193.39869700000003
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 46.249074
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 213.163879
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 325.61956499999997
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.292735
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 47.422077
+              }
+            }
+          },
+          {
+            "plan_ms": 0.22133799939183518,
+            "first_audio_ms": 343.938640995475,
+            "total_ms": 344.15894700214267,
+            "samples": 48640,
+            "sample_rate": 24000,
+            "audio_seconds": 2.026666666666667,
+            "audio_events": 1,
+            "rtf": 0.169815269902373,
+            "pcm_sha256": "748ee6dd5940e4301acd519df129409660ba8fceeafcec1b09b437d8931d25c0",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.380786
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 96.004925
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.67757
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.057987
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.738144
+              }
+            }
+          },
+          {
+            "plan_ms": 0.29232900124043226,
+            "first_audio_ms": 375.14958000247134,
+            "total_ms": 375.47965799603844,
+            "samples": 65536,
+            "sample_rate": 24000,
+            "audio_seconds": 2.7306666666666666,
+            "audio_events": 1,
+            "rtf": 0.1375047575669086,
+            "pcm_sha256": "be0e1c9eaad05e71901b3489a5ea2089057a9fc702531e1510967fef1868cbaf",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.649106
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 94.503679
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.553925
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.15572
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 44.127803
+              }
+            }
+          },
+          {
+            "plan_ms": 0.6118179953773506,
+            "first_audio_ms": 417.95590599940624,
+            "total_ms": 418.2124090002617,
+            "samples": 63488,
+            "sample_rate": 24000,
+            "audio_seconds": 2.6453333333333333,
+            "audio_events": 1,
+            "rtf": 0.15809440864425214,
+            "pcm_sha256": "1dea1ea5c4614c66f75a2e1492db07ea0a7165a315e02393cea22acba60ace70",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 42.877057
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 72.571806
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 33.825947
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 252.787171
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.448274
+              }
+            }
+          }
+        ],
+        "repeat": [
+          {
+            "plan_ms": 0.25107299734372646,
+            "first_audio_ms": 430.37808199733263,
+            "total_ms": 430.6847280022339,
+            "samples": 76800,
+            "sample_rate": 24000,
+            "audio_seconds": 3.2,
+            "audio_events": 1,
+            "rtf": 0.1345889775006981,
+            "pcm_sha256": "a2afac8e21f0220c09d63f55ada88217405e4cd218943bd10a4cc34a3a254ce3",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 30.956295
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.052471
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 354.789812
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.647193
+              }
+            }
+          },
+          {
+            "plan_ms": 0.281398999504745,
+            "first_audio_ms": 267.0512580007198,
+            "total_ms": 267.399390002538,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.1062232746302455,
+            "pcm_sha256": "1a1d7e044ac059f91bdba7cfdf76a25bcb8205ef104a60fbd8252a88347bb54b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 30.342523
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.972334
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 205.410731
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.44075
+              }
+            }
+          },
+          {
+            "plan_ms": 0.25759499840205535,
+            "first_audio_ms": 278.5861800002749,
+            "total_ms": 278.893186005007,
+            "samples": 58880,
+            "sample_rate": 24000,
+            "audio_seconds": 2.453333333333333,
+            "audio_events": 1,
+            "rtf": 0.11367928777378004,
+            "pcm_sha256": "4f1fed84cdf085a2b3989aec5d4cea0a681b189759117880ec4332f8f4bad688",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 40.222031
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.531405
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 203.357235
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 17.533683
+              }
+            }
+          },
+          {
+            "plan_ms": 0.7674949956708588,
+            "first_audio_ms": 426.06823299865937,
+            "total_ms": 426.35554299340583,
+            "samples": 68608,
+            "sample_rate": 24000,
+            "audio_seconds": 2.8586666666666667,
+            "audio_events": 1,
+            "rtf": 0.14914489610310372,
+            "pcm_sha256": "6c8ea25e5ed95d868257d75e908707a652c924f09773d9c187682a9bdfdfcfa5",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 33.809557
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.204472
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 347.265427
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.356568
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2730639971559867,
+            "first_audio_ms": 256.6765439987648,
+            "total_ms": 256.94952699996065,
+            "samples": 61440,
+            "sample_rate": 24000,
+            "audio_seconds": 2.56,
+            "audio_events": 1,
+            "rtf": 0.10037090898435963,
+            "pcm_sha256": "7983d603a1c62b3dcac286fef16fee503f98601493e8ebf77489187746110803",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 28.177501
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.619985
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 197.012515
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.961711
+              }
+            }
+          },
+          {
+            "plan_ms": 0.297688995487988,
+            "first_audio_ms": 250.6814279986429,
+            "total_ms": 250.91958700068062,
+            "samples": 48128,
+            "sample_rate": 24000,
+            "audio_seconds": 2.005333333333333,
+            "audio_events": 1,
+            "rtf": 0.12512612383677557,
+            "pcm_sha256": "8eedde0ad2e83ce812597b7298295fed5cda64dee67a04a6e1fc0e0cffbeeacc",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.581241
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.566521
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.301414
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.322102
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23881100059952587,
+            "first_audio_ms": 247.50534299528226,
+            "total_ms": 248.48903699603397,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.09871121702702622,
+            "pcm_sha256": "ffe0ebb36ba10b54430d0f3b90412b49b8de979918436c343595ca72ba29660b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.033962
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.092035
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.34491
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.189417
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23172699729911983,
+            "first_audio_ms": 251.5630389971193,
+            "total_ms": 251.82639499689685,
+            "samples": 57344,
+            "sample_rate": 24000,
+            "audio_seconds": 2.3893333333333335,
+            "audio_events": 1,
+            "rtf": 0.10539609165606731,
+            "pcm_sha256": "9c64e2a2cfc216880c362d09bac28174d36b08837463bd5e2f0d0892dc9258b4",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.955619
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.751768
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 193.568061
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.482086
+              }
+            }
+          },
+          {
+            "plan_ms": 0.25571099831722677,
+            "first_audio_ms": 275.76296599727357,
+            "total_ms": 677.9981009967742,
+            "samples": 100352,
+            "sample_rate": 24000,
+            "audio_seconds": 4.181333333333333,
+            "audio_events": 2,
+            "rtf": 0.16214878053175405,
+            "pcm_sha256": "9cbc326701e03bb4659fed40ceba34f109af92f0e3d1f3dd80368f0ad14bfe6c",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 3,
+                "open_ms": 0.0,
+                "run_ms": 80.888488
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 32.508869000000004
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.516411
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 329.731199
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.16397
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 28.361311
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2708389947656542,
+            "first_audio_ms": 249.3180739984382,
+            "total_ms": 249.91477499861503,
+            "samples": 48640,
+            "sample_rate": 24000,
+            "audio_seconds": 2.026666666666667,
+            "audio_events": 1,
+            "rtf": 0.12331321134800083,
+            "pcm_sha256": "748ee6dd5940e4301acd519df129409660ba8fceeafcec1b09b437d8931d25c0",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.313796
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.076226
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.336265
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 17.755263
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2637470024637878,
+            "first_audio_ms": 269.3568899994716,
+            "total_ms": 269.68777000001865,
+            "samples": 65536,
+            "sample_rate": 24000,
+            "audio_seconds": 2.7306666666666666,
+            "audio_events": 1,
+            "rtf": 0.0987626110839912,
+            "pcm_sha256": "be0e1c9eaad05e71901b3489a5ea2089057a9fc702531e1510967fef1868cbaf",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.44897
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 17.302227
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 192.67039
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 30.949546
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2631650058901869,
+            "first_audio_ms": 260.1271480016294,
+            "total_ms": 260.39574400056154,
+            "samples": 63488,
+            "sample_rate": 24000,
+            "audio_seconds": 2.6453333333333333,
+            "audio_events": 1,
+            "rtf": 0.09843589112924453,
+            "pcm_sha256": "1dea1ea5c4614c66f75a2e1492db07ea0a7165a315e02393cea22acba60ace70",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.217492
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 18.402616
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 199.26912000000002
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.351135
+              }
+            }
+          }
+        ]
+      }
+    },
+    "after": {
+      "schema": 1,
+      "preopen": null,
+      "phases": {
+        "novel": [
+          {
+            "plan_ms": 0.7401070033665746,
+            "first_audio_ms": 1321.411992998037,
+            "total_ms": 1321.9090310012689,
+            "samples": 76800,
+            "sample_rate": 24000,
+            "audio_seconds": 3.2,
+            "audio_events": 1,
+            "rtf": 0.4130965721878965,
+            "pcm_sha256": "a2afac8e21f0220c09d63f55ada88217405e4cd218943bd10a4cc34a3a254ce3",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 14.449814,
+                "run_ms": 34.421955
+              },
+              "g2p": {
+                "opens": 1,
+                "runs": 4,
+                "open_ms": 36.396301,
+                "run_ms": 188.50921
+              },
+              "vector_context_encoder": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 9.493381,
+                "run_ms": 32.941392
+              },
+              "vector_estimator_256": {
+                "opens": 1,
+                "runs": 8,
+                "open_ms": 440.15163,
+                "run_ms": 332.713869
+              },
+              "vocoder_256": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 194.168874,
+                "run_ms": 35.709643
+              }
+            }
+          },
+          {
+            "plan_ms": 0.26335700385970995,
+            "first_audio_ms": 343.98448900174117,
+            "total_ms": 344.2451599985361,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.13674993114348627,
+            "pcm_sha256": "1a1d7e044ac059f91bdba7cfdf76a25bcb8205ef104a60fbd8252a88347bb54b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 25.964388
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 95.688204
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.413954
+              },
+              "vector_estimator_128": {
+                "opens": 1,
+                "runs": 8,
+                "open_ms": 0.027511,
+                "run_ms": 190.722782
+              },
+              "vocoder_128": {
+                "opens": 1,
+                "runs": 1,
+                "open_ms": 0.017803,
+                "run_ms": 15.030196
+              }
+            }
+          },
+          {
+            "plan_ms": 0.26746400544652715,
+            "first_audio_ms": 367.07906700030435,
+            "total_ms": 367.3941390006803,
+            "samples": 58880,
+            "sample_rate": 24000,
+            "audio_seconds": 2.453333333333333,
+            "audio_events": 1,
+            "rtf": 0.1497530457883208,
+            "pcm_sha256": "4f1fed84cdf085a2b3989aec5d4cea0a681b189759117880ec4332f8f4bad688",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.555146
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 92.820089
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.148343
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 216.724371
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.737438
+              }
+            }
+          },
+          {
+            "plan_ms": 0.3026289996341802,
+            "first_audio_ms": 506.2170240053092,
+            "total_ms": 506.4847180037759,
+            "samples": 68608,
+            "sample_rate": 24000,
+            "audio_seconds": 2.8586666666666667,
+            "audio_events": 1,
+            "rtf": 0.17717515788378355,
+            "pcm_sha256": "6c8ea25e5ed95d868257d75e908707a652c924f09773d9c187682a9bdfdfcfa5",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.771919
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 107.752444
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.75228
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 327.362237
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.328377
+              }
+            }
+          },
+          {
+            "plan_ms": 0.29826100217178464,
+            "first_audio_ms": 489.2226160009159,
+            "total_ms": 489.4981050019851,
+            "samples": 61440,
+            "sample_rate": 24000,
+            "audio_seconds": 2.56,
+            "audio_events": 1,
+            "rtf": 0.19121019726640043,
+            "pcm_sha256": "7983d603a1c62b3dcac286fef16fee503f98601493e8ebf77489187746110803",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 28.193435
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 194.691757
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 17.995212
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 233.067999
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.961622
+              }
+            }
+          },
+          {
+            "plan_ms": 0.30148700170684606,
+            "first_audio_ms": 438.0195920020924,
+            "total_ms": 438.25586900493363,
+            "samples": 48128,
+            "sample_rate": 24000,
+            "audio_seconds": 2.005333333333333,
+            "audio_events": 1,
+            "rtf": 0.21854514744261985,
+            "pcm_sha256": "8eedde0ad2e83ce812597b7298295fed5cda64dee67a04a6e1fc0e0cffbeeacc",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.854692
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 188.695202
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 21.567138
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 185.98017300000004
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.666679
+              }
+            }
+          },
+          {
+            "plan_ms": 0.26386799436295405,
+            "first_audio_ms": 339.67324999684934,
+            "total_ms": 339.92892199603375,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.1350353238861363,
+            "pcm_sha256": "ffe0ebb36ba10b54430d0f3b90412b49b8de979918436c343595ca72ba29660b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.771199
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 92.91441499999999
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.556485
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.124273
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.20374
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2581060034572147,
+            "first_audio_ms": 292.1134499993059,
+            "total_ms": 292.38258700206643,
+            "samples": 57344,
+            "sample_rate": 24000,
+            "audio_seconds": 2.3893333333333335,
+            "audio_events": 1,
+            "rtf": 0.12236994433680234,
+            "pcm_sha256": "9c64e2a2cfc216880c362d09bac28174d36b08837463bd5e2f0d0892dc9258b4",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.896069
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 46.39552
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.193748
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 185.538806
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 17.085181
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2858279985957779,
+            "first_audio_ms": 455.8094849999179,
+            "total_ms": 854.0238700006739,
+            "samples": 100352,
+            "sample_rate": 24000,
+            "audio_seconds": 4.181333333333333,
+            "audio_events": 2,
+            "rtf": 0.20424678013408976,
+            "pcm_sha256": "9cbc326701e03bb4659fed40ceba34f109af92f0e3d1f3dd80368f0ad14bfe6c",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 3,
+                "open_ms": 0.0,
+                "run_ms": 79.24900099999999
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 184.78299199999998
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 31.505893
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.123836
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 326.17227199999996
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.564237
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.322888
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2882920016418211,
+            "first_audio_ms": 345.4621959972428,
+            "total_ms": 345.69806099898415,
+            "samples": 48640,
+            "sample_rate": 24000,
+            "audio_seconds": 2.026666666666667,
+            "audio_events": 1,
+            "rtf": 0.17057470115081452,
+            "pcm_sha256": "748ee6dd5940e4301acd519df129409660ba8fceeafcec1b09b437d8931d25c0",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.851487
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 95.605148
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 17.813427
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.02395500000003
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.073079
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23776900343364105,
+            "first_audio_ms": 388.02431400108617,
+            "total_ms": 388.27208099974087,
+            "samples": 65536,
+            "sample_rate": 24000,
+            "audio_seconds": 2.7306666666666666,
+            "audio_events": 1,
+            "rtf": 0.14218948278799104,
+            "pcm_sha256": "be0e1c9eaad05e71901b3489a5ea2089057a9fc702531e1510967fef1868cbaf",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 30.335823
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 93.550735
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 31.089003
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 204.40790900000002
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.60012
+              }
+            }
+          },
+          {
+            "plan_ms": 0.265460999798961,
+            "first_audio_ms": 296.2946529951296,
+            "total_ms": 296.55970199382864,
+            "samples": 63488,
+            "sample_rate": 24000,
+            "audio_seconds": 2.6453333333333333,
+            "audio_events": 1,
+            "rtf": 0.11210674218516707,
+            "pcm_sha256": "1dea1ea5c4614c66f75a2e1492db07ea0a7165a315e02393cea22acba60ace70",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.914705
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 47.853975
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.386605
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.221327
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.922481
+              }
+            }
+          }
+        ],
+        "repeat": [
+          {
+            "plan_ms": 0.22928300313651562,
+            "first_audio_ms": 397.67270300217206,
+            "total_ms": 397.9538429994136,
+            "samples": 76800,
+            "sample_rate": 24000,
+            "audio_seconds": 3.2,
+            "audio_events": 1,
+            "rtf": 0.12436057593731675,
+            "pcm_sha256": "a2afac8e21f0220c09d63f55ada88217405e4cd218943bd10a4cc34a3a254ce3",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 25.894
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.231616
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 327.344444
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.335472
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23223900643642992,
+            "first_audio_ms": 249.81257600302342,
+            "total_ms": 250.058400000853,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.09933463983084732,
+            "pcm_sha256": "1a1d7e044ac059f91bdba7cfdf76a25bcb8205ef104a60fbd8252a88347bb54b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.893566
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.707184
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.52365899999998
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.87809
+              }
+            }
+          },
+          {
+            "plan_ms": 0.21197100431891158,
+            "first_audio_ms": 245.39101000118535,
+            "total_ms": 245.6663480043062,
+            "samples": 58880,
+            "sample_rate": 24000,
+            "audio_seconds": 2.453333333333333,
+            "audio_events": 1,
+            "rtf": 0.1001357396756683,
+            "pcm_sha256": "4f1fed84cdf085a2b3989aec5d4cea0a681b189759117880ec4332f8f4bad688",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.065587
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.230625
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.093145
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.232554
+              }
+            }
+          },
+          {
+            "plan_ms": 0.25440999888814986,
+            "first_audio_ms": 405.71376000298187,
+            "total_ms": 405.99090100295143,
+            "samples": 68608,
+            "sample_rate": 24000,
+            "audio_seconds": 2.8586666666666667,
+            "audio_events": 1,
+            "rtf": 0.14202107077995035,
+            "pcm_sha256": "6c8ea25e5ed95d868257d75e908707a652c924f09773d9c187682a9bdfdfcfa5",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.855546
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.646565
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 333.44362199999995
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 28.811288
+              }
+            }
+          },
+          {
+            "plan_ms": 0.27596999279921874,
+            "first_audio_ms": 265.9741879979265,
+            "total_ms": 266.2354099957156,
+            "samples": 61440,
+            "sample_rate": 24000,
+            "audio_seconds": 2.56,
+            "audio_events": 1,
+            "rtf": 0.1039982070295764,
+            "pcm_sha256": "7983d603a1c62b3dcac286fef16fee503f98601493e8ebf77489187746110803",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.680643
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.120301
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 207.840617
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.468961
+              }
+            }
+          },
+          {
+            "plan_ms": 0.26800500199897215,
+            "first_audio_ms": 246.37342899950454,
+            "total_ms": 246.63929999951506,
+            "samples": 48128,
+            "sample_rate": 24000,
+            "audio_seconds": 2.005333333333333,
+            "audio_events": 1,
+            "rtf": 0.12299167220720499,
+            "pcm_sha256": "8eedde0ad2e83ce812597b7298295fed5cda64dee67a04a6e1fc0e0cffbeeacc",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.041771
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.409936
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.215934
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.874744
+              }
+            }
+          },
+          {
+            "plan_ms": 0.24557400320190936,
+            "first_audio_ms": 247.52318199898582,
+            "total_ms": 247.7644680038793,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.09842338506510036,
+            "pcm_sha256": "ffe0ebb36ba10b54430d0f3b90412b49b8de979918436c343595ca72ba29660b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.833726
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.577067
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.496106
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.821505
+              }
+            }
+          },
+          {
+            "plan_ms": 0.204948999453336,
+            "first_audio_ms": 246.41441499989014,
+            "total_ms": 246.65550100326072,
+            "samples": 57344,
+            "sample_rate": 24000,
+            "audio_seconds": 2.3893333333333335,
+            "audio_events": 1,
+            "rtf": 0.10323193401364147,
+            "pcm_sha256": "9c64e2a2cfc216880c362d09bac28174d36b08837463bd5e2f0d0892dc9258b4",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.203853
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.742803
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.592198
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.139913
+              }
+            }
+          },
+          {
+            "plan_ms": 0.25791700318222865,
+            "first_audio_ms": 277.5676940000267,
+            "total_ms": 680.896332996781,
+            "samples": 100352,
+            "sample_rate": 24000,
+            "audio_seconds": 4.181333333333333,
+            "audio_events": 2,
+            "rtf": 0.1628419163735924,
+            "pcm_sha256": "9cbc326701e03bb4659fed40ceba34f109af92f0e3d1f3dd80368f0ad14bfe6c",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 3,
+                "open_ms": 0.0,
+                "run_ms": 80.08926
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 37.682102
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.969668
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 329.429996
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.59242
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.316829
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2885329959099181,
+            "first_audio_ms": 246.9603069985169,
+            "total_ms": 247.19742500019493,
+            "samples": 48640,
+            "sample_rate": 24000,
+            "audio_seconds": 2.026666666666667,
+            "audio_events": 1,
+            "rtf": 0.12197241365141195,
+            "pcm_sha256": "748ee6dd5940e4301acd519df129409660ba8fceeafcec1b09b437d8931d25c0",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.344013
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.157439
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.368494
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.248043
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23954200150910765,
+            "first_audio_ms": 258.7600319966441,
+            "total_ms": 259.0480229991954,
+            "samples": 65536,
+            "sample_rate": 24000,
+            "audio_seconds": 2.7306666666666666,
+            "audio_events": 1,
+            "rtf": 0.0948662193600569,
+            "pcm_sha256": "be0e1c9eaad05e71901b3489a5ea2089057a9fc702531e1510967fef1868cbaf",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.00721
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.984049
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.58846
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.381519
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2919590042438358,
+            "first_audio_ms": 251.44131800334435,
+            "total_ms": 251.73066199931782,
+            "samples": 63488,
+            "sample_rate": 24000,
+            "audio_seconds": 2.6453333333333333,
+            "audio_events": 1,
+            "rtf": 0.09516028049369374,
+            "pcm_sha256": "1dea1ea5c4614c66f75a2e1492db07ea0a7165a315e02393cea22acba60ace70",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.351908
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 20.200506
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.440635
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.578414
+              }
+            }
+          }
+        ]
+      }
+    },
+    "preopen": {
+      "schema": 1,
+      "preopen": {
+        "ms": 772.1561919970554,
+        "graphs": {
+          "duration_predictor": {
+            "opens": 1,
+            "runs": 0,
+            "open_ms": 18.261906,
+            "run_ms": 0.0
+          },
+          "g2p": {
+            "opens": 1,
+            "runs": 0,
+            "open_ms": 33.312081,
+            "run_ms": 0.0
+          },
+          "vector_context_encoder": {
+            "opens": 1,
+            "runs": 0,
+            "open_ms": 9.256957,
+            "run_ms": 0.0
+          },
+          "vector_estimator_128": {
+            "opens": 1,
+            "runs": 0,
+            "open_ms": 510.039637,
+            "run_ms": 0.0
+          },
+          "vector_estimator_256": {
+            "opens": 1,
+            "runs": 0,
+            "open_ms": 0.022081,
+            "run_ms": 0.0
+          },
+          "vocoder_128": {
+            "opens": 1,
+            "runs": 0,
+            "open_ms": 201.165149,
+            "run_ms": 0.0
+          },
+          "vocoder_256": {
+            "opens": 1,
+            "runs": 0,
+            "open_ms": 0.009798,
+            "run_ms": 0.0
+          }
+        }
+      },
+      "phases": {
+        "novel": [
+          {
+            "plan_ms": 0.7389450038317591,
+            "first_audio_ms": 652.651374002744,
+            "total_ms": 653.0998320013168,
+            "samples": 76800,
+            "sample_rate": 24000,
+            "audio_seconds": 3.2,
+            "audio_events": 1,
+            "rtf": 0.2040936975004115,
+            "pcm_sha256": "a2afac8e21f0220c09d63f55ada88217405e4cd218943bd10a4cc34a3a254ce3",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 32.671789
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 201.059576
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 34.769153
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 348.12227699999994
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 33.630931
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2541290014050901,
+            "first_audio_ms": 383.3642699974007,
+            "total_ms": 383.6771679998492,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.15241412923722825,
+            "pcm_sha256": "1a1d7e044ac059f91bdba7cfdf76a25bcb8205ef104a60fbd8252a88347bb54b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 30.475704
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 100.61164600000001
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.873717
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 204.85281500000002
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 30.260276
+              }
+            }
+          },
+          {
+            "plan_ms": 0.24749700241954997,
+            "first_audio_ms": 352.1107190026669,
+            "total_ms": 352.3800660041161,
+            "samples": 58880,
+            "sample_rate": 24000,
+            "audio_seconds": 2.453333333333333,
+            "audio_events": 1,
+            "rtf": 0.1436331790777647,
+            "pcm_sha256": "4f1fed84cdf085a2b3989aec5d4cea0a681b189759117880ec4332f8f4bad688",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 32.326512
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 98.74624
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.293896
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.20173499999999
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.498056
+              }
+            }
+          },
+          {
+            "plan_ms": 0.25580199871910736,
+            "first_audio_ms": 506.4833680007723,
+            "total_ms": 506.7547100043157,
+            "samples": 68608,
+            "sample_rate": 24000,
+            "audio_seconds": 2.8586666666666667,
+            "audio_events": 1,
+            "rtf": 0.17726960471233058,
+            "pcm_sha256": "6c8ea25e5ed95d868257d75e908707a652c924f09773d9c187682a9bdfdfcfa5",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.84588
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 95.717237
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.077564
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 334.807386
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 31.904334
+              }
+            }
+          },
+          {
+            "plan_ms": 0.24088499776553363,
+            "first_audio_ms": 448.40309499704745,
+            "total_ms": 448.63967199489707,
+            "samples": 61440,
+            "sample_rate": 24000,
+            "audio_seconds": 2.56,
+            "audio_events": 1,
+            "rtf": 0.17524987187300667,
+            "pcm_sha256": "7983d603a1c62b3dcac286fef16fee503f98601493e8ebf77489187746110803",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.740283
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 197.42072100000001
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.110935
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.796785
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.09951
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23585600138176233,
+            "first_audio_ms": 481.1313350001001,
+            "total_ms": 481.38617500080727,
+            "samples": 48128,
+            "sample_rate": 24000,
+            "audio_seconds": 2.005333333333333,
+            "audio_events": 1,
+            "rtf": 0.24005294631024301,
+            "pcm_sha256": "8eedde0ad2e83ce812597b7298295fed5cda64dee67a04a6e1fc0e0cffbeeacc",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 33.443686
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 196.763368
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 16.755966
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 218.806593
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.155383
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2429490050417371,
+            "first_audio_ms": 362.66385199996876,
+            "total_ms": 362.9459229996428,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.14417873000515471,
+            "pcm_sha256": "ffe0ebb36ba10b54430d0f3b90412b49b8de979918436c343595ca72ba29660b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 29.174522
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 100.274786
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.153402
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.10570199999998
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.930575
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23233899992192164,
+            "first_audio_ms": 295.36445700068725,
+            "total_ms": 295.66186600277433,
+            "samples": 57344,
+            "sample_rate": 24000,
+            "audio_seconds": 2.3893333333333335,
+            "audio_events": 1,
+            "rtf": 0.12374241043642897,
+            "pcm_sha256": "9c64e2a2cfc216880c362d09bac28174d36b08837463bd5e2f0d0892dc9258b4",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.739866
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 47.121438
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.730643
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.906876
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.911784
+              }
+            }
+          },
+          {
+            "plan_ms": 0.28956500318599865,
+            "first_audio_ms": 469.3084400059888,
+            "total_ms": 874.3014560022857,
+            "samples": 100352,
+            "sample_rate": 24000,
+            "audio_seconds": 4.181333333333333,
+            "audio_events": 2,
+            "rtf": 0.2090963303576895,
+            "pcm_sha256": "9cbc326701e03bb4659fed40ceba34f109af92f0e3d1f3dd80368f0ad14bfe6c",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 3,
+                "open_ms": 0.0,
+                "run_ms": 79.06490500000001
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 4,
+                "open_ms": 0.0,
+                "run_ms": 195.034921
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 31.795111999999996
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.652236
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 333.945238
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.899711
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.588614
+              }
+            }
+          },
+          {
+            "plan_ms": 0.25118400662904605,
+            "first_audio_ms": 349.50954600208206,
+            "total_ms": 349.76216200448107,
+            "samples": 48640,
+            "sample_rate": 24000,
+            "audio_seconds": 2.026666666666667,
+            "audio_events": 1,
+            "rtf": 0.17258001414694787,
+            "pcm_sha256": "748ee6dd5940e4301acd519df129409660ba8fceeafcec1b09b437d8931d25c0",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.152779
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 94.48132799999999
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 21.158829
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.257728
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.41814
+              }
+            }
+          },
+          {
+            "plan_ms": 0.25021199689945206,
+            "first_audio_ms": 357.5508709982387,
+            "total_ms": 357.85715599922696,
+            "samples": 65536,
+            "sample_rate": 24000,
+            "audio_seconds": 2.7306666666666666,
+            "audio_events": 1,
+            "rtf": 0.13105120458956065,
+            "pcm_sha256": "be0e1c9eaad05e71901b3489a5ea2089057a9fc702531e1510967fef1868cbaf",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.173608
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 95.665908
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.97287
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.934775
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.729184
+              }
+            }
+          },
+          {
+            "plan_ms": 0.272943994787056,
+            "first_audio_ms": 294.7068119974574,
+            "total_ms": 295.0056740010041,
+            "samples": 63488,
+            "sample_rate": 24000,
+            "audio_seconds": 2.6453333333333333,
+            "audio_events": 1,
+            "rtf": 0.11151928200642795,
+            "pcm_sha256": "1dea1ea5c4614c66f75a2e1492db07ea0a7165a315e02393cea22acba60ace70",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.624343
+              },
+              "g2p": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 47.58155
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.056528
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.20638699999998
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.21804
+              }
+            }
+          }
+        ],
+        "repeat": [
+          {
+            "plan_ms": 0.22135899780550972,
+            "first_audio_ms": 397.2722070029704,
+            "total_ms": 397.56738200230757,
+            "samples": 76800,
+            "sample_rate": 24000,
+            "audio_seconds": 3.2,
+            "audio_events": 1,
+            "rtf": 0.12423980687572111,
+            "pcm_sha256": "a2afac8e21f0220c09d63f55ada88217405e4cd218943bd10a4cc34a3a254ce3",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.077464
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.506018
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 327.06978599999997
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.688159
+              }
+            }
+          },
+          {
+            "plan_ms": 0.24872899666661397,
+            "first_audio_ms": 246.20297300134553,
+            "total_ms": 246.47105899930466,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.09790958381857971,
+            "pcm_sha256": "1a1d7e044ac059f91bdba7cfdf76a25bcb8205ef104a60fbd8252a88347bb54b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.572979
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.502612
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.18296099999998
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.122835
+              }
+            }
+          },
+          {
+            "plan_ms": 0.27101000159746036,
+            "first_audio_ms": 246.0404439989361,
+            "total_ms": 246.34173000231385,
+            "samples": 58880,
+            "sample_rate": 24000,
+            "audio_seconds": 2.453333333333333,
+            "audio_events": 1,
+            "rtf": 0.10041103125094315,
+            "pcm_sha256": "4f1fed84cdf085a2b3989aec5d4cea0a681b189759117880ec4332f8f4bad688",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.470901
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.715927
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.11205999999999
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.914199
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2524660012568347,
+            "first_audio_ms": 398.6433739992208,
+            "total_ms": 398.9386800021748,
+            "samples": 68608,
+            "sample_rate": 24000,
+            "audio_seconds": 2.8586666666666667,
+            "audio_events": 1,
+            "rtf": 0.1395541091425518,
+            "pcm_sha256": "6c8ea25e5ed95d868257d75e908707a652c924f09773d9c187682a9bdfdfcfa5",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.504502
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.669821
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 328.34781200000003
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.258696
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2885729991248809,
+            "first_audio_ms": 245.6140909998794,
+            "total_ms": 245.8601649996126,
+            "samples": 61440,
+            "sample_rate": 24000,
+            "audio_seconds": 2.56,
+            "audio_events": 1,
+            "rtf": 0.09603912695297367,
+            "pcm_sha256": "7983d603a1c62b3dcac286fef16fee503f98601493e8ebf77489187746110803",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.125653
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.730513
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.043063
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.838249
+              }
+            }
+          },
+          {
+            "plan_ms": 0.26511000032769516,
+            "first_audio_ms": 244.0885830001207,
+            "total_ms": 244.34716099494835,
+            "samples": 48128,
+            "sample_rate": 24000,
+            "audio_seconds": 2.005333333333333,
+            "audio_events": 1,
+            "rtf": 0.12184865076210856,
+            "pcm_sha256": "8eedde0ad2e83ce812597b7298295fed5cda64dee67a04a6e1fc0e0cffbeeacc",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.227592
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.117923
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 187.64721600000001
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.235453
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2512239952920936,
+            "first_audio_ms": 246.8297259983956,
+            "total_ms": 247.11313899751985,
+            "samples": 60416,
+            "sample_rate": 24000,
+            "audio_seconds": 2.517333333333333,
+            "audio_events": 1,
+            "rtf": 0.09816464737719274,
+            "pcm_sha256": "ffe0ebb36ba10b54430d0f3b90412b49b8de979918436c343595ca72ba29660b",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.498863
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.398701
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 188.443378
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.582851
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2504320000298321,
+            "first_audio_ms": 247.02783200336853,
+            "total_ms": 247.27446799806785,
+            "samples": 57344,
+            "sample_rate": 24000,
+            "audio_seconds": 2.3893333333333335,
+            "audio_events": 1,
+            "rtf": 0.10349098828044133,
+            "pcm_sha256": "9c64e2a2cfc216880c362d09bac28174d36b08837463bd5e2f0d0892dc9258b4",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.635775
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 15.651006
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 190.06849
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.87129
+              }
+            }
+          },
+          {
+            "plan_ms": 0.23262899776455015,
+            "first_audio_ms": 269.6883489988977,
+            "total_ms": 669.2380999957095,
+            "samples": 100352,
+            "sample_rate": 24000,
+            "audio_seconds": 4.181333333333333,
+            "audio_events": 2,
+            "rtf": 0.16005375478213718,
+            "pcm_sha256": "9cbc326701e03bb4659fed40ceba34f109af92f0e3d1f3dd80368f0ad14bfe6c",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 3,
+                "open_ms": 0.0,
+                "run_ms": 78.898995
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 2,
+                "open_ms": 0.0,
+                "run_ms": 31.141918
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 187.742706
+              },
+              "vector_estimator_256": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 328.264979
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.98444
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 27.395809
+              }
+            }
+          },
+          {
+            "plan_ms": 0.24914000096032396,
+            "first_audio_ms": 305.11300800571917,
+            "total_ms": 305.3277550061466,
+            "samples": 48640,
+            "sample_rate": 24000,
+            "audio_seconds": 2.026666666666667,
+            "audio_events": 1,
+            "rtf": 0.1506551422727697,
+            "pcm_sha256": "748ee6dd5940e4301acd519df129409660ba8fceeafcec1b09b437d8931d25c0",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.08589
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 25.086564
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 239.214074
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 13.945137
+              }
+            }
+          },
+          {
+            "plan_ms": 0.2416260031168349,
+            "first_audio_ms": 263.7054939987138,
+            "total_ms": 264.0104970050743,
+            "samples": 65536,
+            "sample_rate": 24000,
+            "audio_seconds": 2.7306666666666666,
+            "audio_events": 1,
+            "rtf": 0.0966835316180692,
+            "pcm_sha256": "be0e1c9eaad05e71901b3489a5ea2089057a9fc702531e1510967fef1868cbaf",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 30.796251
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.78089
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 189.250167
+              },
+              "vocoder_256": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 28.028929
+              }
+            }
+          },
+          {
+            "plan_ms": 0.262294001004193,
+            "first_audio_ms": 251.55055399955017,
+            "total_ms": 251.8436649988871,
+            "samples": 63488,
+            "sample_rate": 24000,
+            "audio_seconds": 2.6453333333333333,
+            "audio_events": 1,
+            "rtf": 0.09520299836147446,
+            "pcm_sha256": "1dea1ea5c4614c66f75a2e1492db07ea0a7165a315e02393cea22acba60ace70",
+            "graphs": {
+              "duration_predictor": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 26.236549
+              },
+              "vector_context_encoder": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 18.478329
+              },
+              "vector_estimator_128": {
+                "opens": 0,
+                "runs": 8,
+                "open_ms": 0.0,
+                "run_ms": 191.745632
+              },
+              "vocoder_128": {
+                "opens": 0,
+                "runs": 1,
+                "open_ms": 0.0,
+                "run_ms": 14.254047
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "residency": [
+    {
+      "stage": "before_runtime",
+      "Rss_kib": 31984,
+      "Pss_kib": 18299,
+      "Private_Clean_kib": 4,
+      "Private_Dirty_kib": 15284
+    },
+    {
+      "stage": "runtime_created",
+      "Rss_kib": 34932,
+      "Pss_kib": 19931,
+      "Private_Clean_kib": 0,
+      "Private_Dirty_kib": 15720
+    },
+    {
+      "stage": "frontend",
+      "components": [
+        "g2p",
+        "duration_predictor",
+        "vector_context_encoder"
+      ],
+      "Rss_kib": 130156,
+      "Pss_kib": 86334,
+      "Private_Clean_kib": 3216,
+      "Private_Dirty_kib": 63656
+    },
+    {
+      "stage": "128",
+      "components": [
+        "vector_estimator_128",
+        "vocoder_128"
+      ],
+      "Rss_kib": 789464,
+      "Pss_kib": 682815,
+      "Private_Clean_kib": 8768,
+      "Private_Dirty_kib": 623124
+    },
+    {
+      "stage": "256",
+      "components": [
+        "vector_estimator_256",
+        "vocoder_256"
+      ],
+      "Rss_kib": 789476,
+      "Pss_kib": 682827,
+      "Private_Clean_kib": 8768,
+      "Private_Dirty_kib": 623136
+    },
+    {
+      "stage": "512",
+      "components": [
+        "vector_estimator_512",
+        "vocoder_512"
+      ],
+      "Rss_kib": 789536,
+      "Pss_kib": 682887,
+      "Private_Clean_kib": 8768,
+      "Private_Dirty_kib": 623196
+    },
+    {
+      "stage": "after_close",
+      "Rss_kib": 149400,
+      "Pss_kib": 132608,
+      "Private_Clean_kib": 0,
+      "Private_Dirty_kib": 126676
+    }
+  ]
+}

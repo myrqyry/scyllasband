@@ -90,7 +90,12 @@ enum PresetParser {
             guard seen.insert(control).inserted else {
                 throw PresetParserError.invalidTag(tag, "\(control) is repeated")
             }
-            if control == "whisper" {
+            if control == "range" {
+                guard raw == "expanded" || raw == "standard" else {
+                    throw PresetParserError.invalidTag(tag, "range must be expanded or standard")
+                }
+                delivery.expandRange = raw == "expanded"
+            } else if control == "whisper" {
                 throw PresetParserError.invalidTag(tag, "whisper is not supported; remove it from the delivery")
             } else if let axis = DeliveryAxis(rawValue: control) {
                 guard let value = Float(raw), value.isFinite, DeliverySettings.modelRange.contains(value) else {

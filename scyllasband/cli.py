@@ -14,7 +14,7 @@ from .contract import validate_bundle_layout
 from .download import (DEFAULT_MODELS_DIR, FLAVORS, RELEASE, REPO_ID, bundle_dir, choose_flavors, default_installed_flavor, download_bundle,
                        supported_flavors)
 from .planner import parse_group_lines, records_from_text
-from .runtime import SUPPORTED_BACKENDS, SUPPORTED_SAMPLERS, ScyllasBandRuntime
+from .runtime import SUPPORTED_BACKENDS, SUPPORTED_SAMPLERS, SUPPORTED_QUALITIES, ScyllasBandRuntime
 from .text_normalizer import normalize_spoken_text
 
 
@@ -56,6 +56,8 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         command = sub.add_parser(name, help=help_text, allow_abbrev=False)
         _add_synthesis_args(command, group=name == "group-speak")
         command.set_defaults(func=func)
+    from .diagnostics import add_arguments
+    add_arguments(sub)
     return parser
 
 
@@ -81,10 +83,14 @@ def _add_synthesis_args(parser: argparse.ArgumentParser, *, group: bool) -> None
     parser.add_argument("--language")
     parser.add_argument("--delivery", help="e.g. energy=2.3,tension=2,valence=2.2,assertiveness=2; neutral; auto")
     parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--quality", choices=SUPPORTED_QUALITIES, default="standard",
+                        help="compute preset: draft 2 Euler, standard bundle default, high 8 Heun, ultra 16 RK4")
+    parser.add_argument("--expand-delivery-range", action="store_true",
+                        help="opt in to full 0-4 delivery values (experimental, may sound unstable)")
     parser.add_argument("--steps", type=int)
     parser.add_argument("--sampler", choices=SUPPORTED_SAMPLERS)
     parser.add_argument("--seed", type=int)
-    parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument("--temperature", type=float)
     parser.add_argument("--pause-ms", type=float, default=0.0, help="extra silence when the voice, language or delivery changes")
     parser.add_argument("--no-normalize-text", action="store_true")
     parser.add_argument("--no-progress", action="store_true")
@@ -164,7 +170,7 @@ def _stream(args: argparse.Namespace) -> int:
 def _plan(args: argparse.Namespace) -> int:
     runtime = _runtime(args)
     plan = runtime.plan_records(records_from_text(_read_text(args), voice=args.voice, language=args.language, delivery=args.delivery),
-                                normalize=not args.no_normalize_text)
+                                normalize=not args.no_normalize_text, expand_delivery_range=args.expand_delivery_range)
     text = json.dumps(plan.to_dict(), indent=2, ensure_ascii=False)
     if args.output:
         args.output.write_text(text + "\n", encoding="utf-8")
@@ -192,7 +198,8 @@ def _runtime(args: argparse.Namespace) -> ScyllasBandRuntime:
 
 
 def _options(args: argparse.Namespace) -> dict:
-    return dict(steps=args.steps, sampler=args.sampler, speed=args.speed, seed=args.seed, temperature=args.temperature,
+    return dict(quality=args.quality, expand_delivery_range=args.expand_delivery_range,
+                steps=args.steps, sampler=args.sampler, speed=args.speed, seed=args.seed, temperature=args.temperature,
                 pause_ms=args.pause_ms)
 
 

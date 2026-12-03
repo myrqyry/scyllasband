@@ -16,10 +16,10 @@ val DELIVERY_UI_RANGES = mapOf(
 )
 
 fun ScyllasBandDelivery.coerceToUiRange(): ScyllasBandDelivery = copy(
-    energy = energy.coerceIn(DELIVERY_UI_RANGES.getValue("energy")),
-    tension = tension.coerceIn(DELIVERY_UI_RANGES.getValue("tension")),
-    valence = valence.coerceIn(DELIVERY_UI_RANGES.getValue("valence")),
-    assertiveness = assertiveness.coerceIn(DELIVERY_UI_RANGES.getValue("assertiveness")),
+    energy = energy.coerceIn(if (expandedRange) 0f..4f else DELIVERY_UI_RANGES.getValue("energy")),
+    tension = tension.coerceIn(if (expandedRange) 0f..4f else DELIVERY_UI_RANGES.getValue("tension")),
+    valence = valence.coerceIn(if (expandedRange) 0f..4f else DELIVERY_UI_RANGES.getValue("valence")),
+    assertiveness = assertiveness.coerceIn(if (expandedRange) 0f..4f else DELIVERY_UI_RANGES.getValue("assertiveness")),
 )
 
 /** Quick delivery presets, the same combinations as the main README. */
@@ -40,7 +40,7 @@ fun ScyllasBandDelivery.summary(): String {
         if (valence != ScyllasBandDelivery.NEUTRAL) add("V ${formatAxis(valence)}")
         if (assertiveness != ScyllasBandDelivery.NEUTRAL) add("A ${formatAxis(assertiveness)}")
     }
-    return if (parts.isEmpty()) "neutral" else parts.joinToString(" ")
+    return (if (expandedRange) "wide " else "") + (if (parts.isEmpty()) "neutral" else parts.joinToString(" "))
 }
 
 fun formatAxis(value: Float): String =

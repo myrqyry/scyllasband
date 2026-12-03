@@ -6,6 +6,16 @@ import org.junit.Test
 import org.scyllasband.android.ScyllasBandDelivery
 
 class DeliveryPresetsTest {
+    @org.junit.Test fun explicitExpandedRangeSurvivesTheUiCoercion() {
+        val input = org.scyllasband.android.ScyllasBandDelivery(energy = 4f, tension = 0f, expandedRange = true)
+        val wide = input.coerceToUiRange()
+        org.junit.Assert.assertEquals(4f, wide.energy)
+        org.junit.Assert.assertEquals(0f, wide.tension)
+        val standard = input.copy(expandedRange = false).coerceToUiRange()
+        org.junit.Assert.assertEquals(2.3f, standard.energy)
+        org.junit.Assert.assertEquals(1f, standard.tension)
+    }
+
     @Test
     fun presetsMatchTheDocumentedCombinations() {
         assertEquals(ScyllasBandDelivery(), DeliveryPreset.NEUTRAL.delivery)

@@ -39,6 +39,24 @@ class GroupSpeakPresetParserTest {
     }
 
     @Test
+    fun expandedInlineRangeSurvivesParserAndSafeModeStillClamps() {
+        val expanded = GroupSpeakPresetParser.parse(
+            "[ink:en_gb:range=expanded,energy=4,tension=0] High.",
+            defaults, info,
+        ).points.single().settings.delivery
+        assertTrue(expanded.expandedRange)
+        assertEquals(4f, expanded.energy)
+        assertEquals(0f, expanded.tension)
+        val safe = GroupSpeakPresetParser.parse(
+            "[ink:en_gb:range=standard,energy=4,tension=0] Safe.",
+            defaults, info,
+        ).points.single().settings.delivery
+        assertEquals(false, safe.expandedRange)
+        assertEquals(2.3f, safe.energy)
+        assertEquals(1f, safe.tension)
+    }
+
+    @Test
     fun parsesDeliveryAxes() {
         val settings = GroupSpeakPresetParser.parse(
             "[ink:en_gb:energy=2.2,tension=1.2] Lovely.",

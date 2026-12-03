@@ -1,0 +1,293 @@
+"""Experimental offline speaker-table expansion for the exact 14-voice v2 LiteRT export.
+
+Build a separate bundle; no model retraining, waveform blending or source edits.
+Intentionally reject other graph revisions until their conditioning is audited.
+"""
+from __future__ import annotations
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+import tempfile
+
+import numpy as np
+
+MANIFEST_SHA = "e1c4791b0c9b24e5d3b97763c72b95922617402278e5c959736b3aa8f33c703c"
+GRAPH_SHA = {
+    "duration_predictor": "02d815abcae4b3915f7569a1796364a5b7d70adc8e928fc2b7beb33566f6b444",
+    "vector_estimator": "cebf54a5b5009c4bf47982cf370a61b36bf3279ea8c16f7c0d974a4e5534ed56",
+    "vocoder": "bc04828ad6575713d597585b117081c2f0af6185b6ea9eee6c979dd6b94cbf74",
+}
+VOICES = "ariadne felix gwen ink max orpheus rex scylla stone tuesday thistle kincade poppy priya".split()
+LANGUAGES = "en_us en_gb es it fr de vi".split()
+
+
+@dataclass(frozen=True)
+class Blend:
+    name: str
+    a: str
+    b: str
+    weight: float  # default weight of b
+    identity: float | None = None
+    prosody: float | None = None
+    vocoder: float | None = None
+
+
+AXES = ("identity", "prosody", "vocoder")
+
+
+def conditioning_weight(blend, axis):
+    if axis not in AXES:
+        raise ValueError("Unknown conditioning axis")
+    value = getattr(blend, axis)
+    return blend.weight if value is None else value
+
+
+def validate_weights(blend):
+    for value in (blend.weight, *(conditioning_weight(blend, axis) for axis in AXES)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+            raise ValueError("Conditioning weights must be finite in [0,1]")
+
+
+def blend_record(blend):
+    # Preserve v1 recipe representation for linked blends.
+    return {k: v for k, v in vars(blend).items() if v is not None}
+
+
+def _sha(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _align(n, alignment=4096):
+    return (n + alignment - 1) // alignment * alignment
+
+
+def _lerp(a, b, weight):
+    # Endpoint copies preserve exact source representations.
+    if weight == 0:
+        return a.copy()
+    if weight == 1:
+        return b.copy()
+    return ((1-weight)*a.astype(np.float64)+weight*b.astype(np.float64)).astype(np.float32)
+
+
+def _row_quantized(a, b, sa, sb, weight):
+    if weight == 0:
+        return a.copy(), sa
+    if weight == 1:
+        return b.copy(), sb
+    x = _lerp(a.astype(np.float32)*sa, b.astype(np.float32)*sb, weight)
+    scale = np.float32(max(float(np.max(np.abs(x)))/127, np.finfo(np.float32).tiny))
+    return np.clip(np.rint(x/scale), -127, 127).astype(np.int8), scale
+
+
+def _pack(model):
+    import flatbuffers
+    builder = flatbuffers.Builder(1024)
+    root = model.Pack(builder)
+    builder.Finish(root, file_identifier=b"TFL3")
+    return builder.Output()
+
+
+def _rewrite_graph(source, target, name, blends):
+    from ai_edge_litert import schema_py_generated as schema
+    blob = source.read_bytes()
+    _require(hashlib.sha256(blob).hexdigest() == GRAPH_SHA[name], f"Unqualified graph: {name}")
+    model = schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(blob, 0))
+    _require(not model.externalBuffers and not model.externalBufferGroups, "Unexpected external-buffer schema")
+    _require(len(model.subgraphs) == (1 if name=="duration_predictor" else 6), "Unexpected signature count")
+    rows = len(VOICES)*len(LANGUAGES)
+    n = len(blends)
+    buffers = model.buffers
+    patches = {}
+
+    def raw(index):
+        buf = buffers[index]
+        if buf.offset > 1:
+            _require(buf.data is None and buf.offset+buf.size<=len(blob), "Invalid external buffer")
+            return memoryview(blob)[buf.offset:buf.offset+buf.size]
+        _require(buf.data is not None, "Missing constant")
+        return memoryview(buf.data)
+
+    def replace(index, data):
+        data=bytes(data)
+        if index in patches:
+            _require(patches[index]==data, "Conflicting shared buffer modification")
+        patches[index]=data
+
+    touched={}
+    expected_shapes = [(rows,512),(rows,32),(rows,32),(rows,32),(rows,)]
+    for g in model.subgraphs:
+        def tensor(i):
+            return g.tensors[i]
+        def op(i, kind):
+            x=g.operators[i]
+            _require(model.operatorCodes[x.opcodeIndex].builtinCode==kind, "Unexpected conditioning operator")
+            return x
+        if name != "vocoder":
+            # Audit: voice*7+language, negative index correction, reshape,
+            # then five GATHER_ND tables in every signature.
+            wrap=tensor(op(5,schema.BuiltinOperator.ADD).inputs[1])
+            _require(bytes(raw(wrap.buffer))==np.array([rows],dtype="<i8").tobytes(), "Unexpected index wrap")
+            replace(wrap.buffer,np.array([rows+n*len(LANGUAGES)],dtype="<i8").tobytes())
+            stride=tensor(op(1,schema.BuiltinOperator.MUL).inputs[1])
+            _require(bytes(raw(stride.buffer))==np.array([len(LANGUAGES)],dtype="<i4").tobytes(), "Unexpected language stride")
+            index=op(8,schema.BuiltinOperator.RESHAPE).outputs[0]
+            for i,shape in zip(range(9,14),expected_shapes,strict=True):
+                lookup=op(i,schema.BuiltinOperator.GATHER_ND)
+                _require(lookup.inputs[1]==index,"Unexpected conditioning index")
+                t=tensor(lookup.inputs[0])
+                _require(tuple(t.shape)==shape and t.type==schema.TensorType.FLOAT32 and t.shapeSignature is None,"Unexpected float table")
+                values=np.frombuffer(raw(t.buffer),dtype="<f4").reshape(shape)
+                shaped=values.reshape((len(VOICES),len(LANGUAGES),*shape[1:]))
+                axis = "identity" if i == 9 else "prosody"
+                extra=[_lerp(shaped[VOICES.index(b.a)],shaped[VOICES.index(b.b)],conditioning_weight(b,axis)) for b in blends]
+                expanded=np.concatenate([shaped,*[x[None,...] for x in extra]],axis=0).reshape((rows+n*len(LANGUAGES),*shape[1:]))
+                replace(t.buffer,expanded.astype("<f4",copy=False).tobytes())
+                t.shape=np.array(expanded.shape,dtype=np.int32)
+                touched[t.buffer]=rows+n*len(LANGUAGES)
+        # The duration/flow graphs also have an independent quantized
+        # speaker-ID embedding, beyond their five locale reference tables.
+        # Find it from the direct voice cast, not from tensor names.
+        voice_cast=op(7 if name=="vocoder" else 0,schema.BuiltinOperator.CAST)
+        matches=[o for o in g.operators
+                 if model.operatorCodes[o.opcodeIndex].builtinCode==schema.BuiltinOperator.EMBEDDING_LOOKUP
+                 and o.inputs[0]==voice_cast.outputs[0]]
+        _require(len(matches)==1,"Unexpected direct speaker lookup count")
+        lookup=matches[0]
+        width={"duration_predictor":320,"vector_estimator":640,"vocoder":384}[name]
+        t=tensor(lookup.inputs[1]); q=t.quantization
+        _require(tuple(t.shape)==(len(VOICES),width) and t.type==schema.TensorType.INT8 and t.shapeSignature is None,"Unexpected speaker embedding table")
+        _require(q.quantizedDimension==0 and len(q.scale)==len(q.zeroPoint)==len(VOICES)
+                 and np.all(q.zeroPoint==0) and np.isfinite(q.scale).all() and np.all(q.scale>0)
+                 and q.min is None and q.max is None and q.details is None,"Unexpected speaker embedding quantization")
+        values=np.frombuffer(raw(t.buffer),dtype=np.int8).reshape(t.shape)
+        rows_and_scales=[_row_quantized(values[VOICES.index(b.a)],values[VOICES.index(b.b)],
+                        q.scale[VOICES.index(b.a)],q.scale[VOICES.index(b.b)],conditioning_weight(b,"vocoder" if name=="vocoder" else "identity")) for b in blends]
+        expanded=np.concatenate([values,np.stack([r[0] for r in rows_and_scales])])
+        replace(t.buffer,expanded.tobytes())
+        t.shape=np.array(expanded.shape,dtype=np.int32)
+        q.scale=np.concatenate([q.scale,np.asarray([r[1] for r in rows_and_scales],dtype=np.float32)])
+        q.zeroPoint=np.concatenate([q.zeroPoint,np.zeros(n,dtype=np.int64)])
+        touched[t.buffer]=len(VOICES)+n
+
+    # The exact pinned graphs share table buffers across signatures.
+    # Check every table reference was resized, not just the first signature.
+    for g in model.subgraphs:
+        for t in g.tensors:
+            if t.buffer in touched:
+                _require(int(t.shape[0])==touched[t.buffer], "Unmodified shared table reference")
+
+    # Preserve original external weight bytes verbatim; keep their offsets
+    # relative to a common aligned shift. Modified external buffers are
+    # appended separately. Repack only FlatBuffer metadata, never weights.
+    external={i:(buf.offset,buf.size) for i,buf in enumerate(buffers) if buf.offset>1}
+    first=min(offset for offset,size in external.values())
+    for i,data in patches.items():
+        if i not in external:
+            buffers[i].data=np.frombuffer(data,dtype=np.uint8).copy()
+    # Reserve conservative metadata headroom, aligned for every old buffer.
+    shift=_align(max(0,len(_pack(model))-first)+65536)
+    pos=_align(len(blob)+shift)
+    appended=[]
+    for i,(offset,size) in external.items():
+        buf=buffers[i]
+        if i in patches:
+            data=patches[i]
+            buf.offset=pos;buf.size=len(data)
+            appended.append((pos,data));pos=_align(pos+len(data))
+        else:
+            buf.offset=offset+shift
+    header=_pack(model)
+    _require(len(header)<=first+shift,"Repacked metadata overlaps external weights")
+    with target.open("wb") as f:
+        f.write(header)
+        f.seek(first+shift)
+        f.write(memoryview(blob)[first:])
+        for offset,data in appended:
+            f.seek(offset);f.write(data)
+    return {"sha256":_sha(target),"modified_buffers":len(patches)}
+
+
+def build_bundle(source, output, blends):
+    from .contract import validate_bundle_layout
+    source,output=Path(source).resolve(strict=True),Path(output).resolve()
+    _require(not output.exists() and source not in output.parents and output not in source.parents,
+             "Output must be a separate nonexistent directory")
+    _require(_sha(source/"manifest.json")==MANIFEST_SHA,"Only the exact 14-voice v2-20261020 LiteRT manifest is qualified")
+    manifest=json.loads((source/"manifest.json").read_text())
+    index=json.loads((source/"assets/voices.json").read_text())
+    langs=json.loads((source/"assets/languages.json").read_text())
+    _require(index==[dict(id=v,index=i) for i,v in enumerate(VOICES)],"Voice index differs")
+    _require(langs==[dict(id=v,index=i) for i,v in enumerate(LANGUAGES)],"Language index differs")
+    blends=list(blends)
+    _require(1<=len(blends)<=32,"Select 1..32 blends")
+    used=set(VOICES)
+    parents={v["id"]:v for v in manifest["voices"]}
+    for b in blends:
+        _require(isinstance(b.name,str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",b.name) and b.name not in used,"Invalid or duplicate blend ID")
+        _require(b.a in parents and b.b in parents and b.a!=b.b,"Select two distinct original voices")
+        validate_weights(b)
+        common=[v for v in parents[b.a]["languages"] if v in parents[b.b]["languages"]]
+        _require(bool(common),"Parents share no supported languages")
+        used.add(b.name)
+        default=parents[b.a]["default_language"]
+        if default not in common: default=common[0]
+        manifest["voices"].append(dict(id=b.name,name=b.name,languages=common,default_language=default,
+                                       embedding_path=None,styles=["default"]))
+        manifest["controls"]["delivery"]["voice_locales"][b.name]=common
+        index.append(dict(id=b.name,index=len(index)))
+    for name,sha in GRAPH_SHA.items():
+        _require(_sha(source/"litert"/(name+".tflite"))==sha,f"Unqualified source graph {name}")
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".voice-blend-",dir=output.parent) as tmp:
+        staged=Path(tmp)/"bundle"
+        shutil.copytree(source,staged,ignore=shutil.ignore_patterns(".cache"))
+        graph_report={}
+        for name in GRAPH_SHA:
+            graph_report[name]=_rewrite_graph(source/"litert"/(name+".tflite"),staged/"litert"/(name+".tflite"),name,blends)
+        (staged/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+        (staged/"assets/voices.json").write_text(json.dumps(index,indent=2)+"\n")
+        (staged/"voice_blends.json").write_text(json.dumps({
+            "schema":2 if any(any(getattr(b,axis) is not None for axis in AXES) for b in blends) else 1,"experimental":True,"method":"linear-conditioning-table-interpolation",
+            "source_manifest_sha256":MANIFEST_SHA,"source_graphs":GRAPH_SHA,"graphs":graph_report,
+            "blends":[blend_record(b) for b in blends]},indent=2)+"\n")
+        validate_bundle_layout(staged)
+        _require(not output.exists(),"Output appeared during build")
+        staged.rename(output)
+    return output
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--bundle",required=True,type=Path)
+    p.add_argument("--output",required=True,type=Path)
+    p.add_argument("--blend",action="append",required=True,metavar="NAME:A:B:WEIGHT[:IDENTITY:PROSODY:VOCODER]")
+    args=p.parse_args(argv)
+    try:
+        blends=[]
+        for value in args.blend:
+            parts=value.split(":")
+            if len(parts) not in (4,7):
+                raise ValueError("Expected NAME:A:B:WEIGHT or NAME:A:B:WEIGHT:IDENTITY:PROSODY:VOCODER")
+            blends.append(Blend(*parts[:3],*(float(x) for x in parts[3:])))
+        print(build_bundle(args.bundle,args.output,blends))
+    except (ValueError,OSError,ImportError) as exc:
+        p.error(str(exc))
+
+
+if __name__=="__main__":
+    main()

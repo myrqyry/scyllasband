@@ -38,11 +38,6 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-class CancelledError : public std::runtime_error {
-public:
-    CancelledError() : std::runtime_error("Synthesis was cancelled") {}
-};
-
 struct Voice {
     std::string id;
     std::vector<std::string> languages;
@@ -81,9 +76,11 @@ public:
     const std::string& bundle_dir() const { return bundle_dir_; }
     const char* backend_name() const { return backend_->name(); }
     std::string accelerator() const { return backend_->accelerator(); }
+    bool supports_pipeline() const { return backend_->supports_pipeline(); }
     const Json& manifest() const { return manifest_; }
     const std::vector<Voice>& voices() const { return voices_; }
     int sample_rate() const { return sample_rate_; }
+    int latent_hop() const { return latent_hop_; }
     int latent_dim() const { return latent_dim_; }
     int prefix_frames() const { return prefix_frames_; }
     int decode_context() const { return decode_context_; }
@@ -104,7 +101,7 @@ public:
     Phonemized phonemize(const std::string& text, const std::string& language);
     std::vector<int64_t> context_ids(const std::vector<std::string>& phones) const;
 
-    std::vector<int> durations(const Sentence& sentence, int64_t voice, int64_t language, const DeliveryTensors& delivery, double speed);
+    std::vector<int> durations(const Sentence& sentence, int64_t voice, int64_t language, const DeliveryTensors& delivery, double speed, double punctuation_pause_ms = 0.0);
     SentenceResult synthesize_sentence(const Sentence& sentence, const std::string& voice, const std::string& language,
                                        const DeliveryTensors& delivery, const std::vector<float>& prefix, int64_t prefix_frames, int steps,
                                        const std::string& sampler, double speed, const NoiseFn& noise,
@@ -115,9 +112,21 @@ public:
 
     // Cancellation: a request records cancel_generation() when it is issued and passes it to begin_request();
     // request_cancel() then stops every request issued before it, including one still waiting for the runtime.
-    uint64_t cancel_generation() const { return cancel_generation_.load(); }
-    void begin_request(uint64_t generation) { active_generation_ = generation; }
-    void request_cancel() { cancel_generation_.fetch_add(1); }
+    uint64_t cancel_generation() const { return cancellation_->generation.load(); }
+    void begin_request(uint64_t generation) { cancellation_->active.store(generation); }
+    void request_cancel() { cancellation_->generation.fetch_add(1); }
+    void check_cancelled() const;
+    // Only change/read profiling between requests, after lookahead joins.
+    void prepare_graphs(const std::vector<std::string>& components);
+    bool dynamic_conditioning() const { return dynamic_conditioning_; }
+    // Borrowed only during a serialized render_rows call; lookahead joins
+    // before the owner releases the payload.
+    void set_dynamic_conditioning(const float* values) { dynamic_values_ = values; }
+    void set_profiling(bool enabled);
+    Json profile_snapshot();
+    // Only the owner of a bounded speculative task may set/reset this; join before resetting.
+    void stop_lookahead() { cancellation_->stop_lookahead.store(true); }
+    void reset_lookahead_stop() { cancellation_->stop_lookahead.store(false); }
 
 private:
     struct Bucket {
@@ -126,7 +135,8 @@ private:
         std::string vector_flow;  // optional: every flow step in one graph, for fused_sampler_/fused_steps_
     };
     Graph& graph(const std::string& component);
-    GraphOutput run(const std::string& component, const std::vector<TensorView>& inputs);
+    GraphOutput run(const std::string& component, const std::vector<TensorView>& inputs,
+                    const std::shared_ptr<BindingScope>& scope = nullptr);
     const Bucket& bucket(int64_t frames) const;
     void validate() const;
 
@@ -143,14 +153,30 @@ private:
     int fused_steps_ = 0;
     std::size_t span_width_ = 512, context_phones_ = 180;
     int prefix_frames_ = 96, decode_context_ = 48, latent_dim_ = 24, latent_hop_ = 512, sample_rate_ = 24000;
-    int default_steps_ = 8;
+    int default_steps_ = 4;
     int64_t min_target_frames_ = 64, max_target_frames_ = 420;
-    std::string default_sampler_ = "heun";
+    std::string default_sampler_ = "euler";
     std::unique_ptr<G2P> g2p_;
     std::mutex graphs_mutex_;
     std::map<std::string, std::unique_ptr<Graph>> graphs_;
-    std::atomic<uint64_t> cancel_generation_{0};
-    uint64_t active_generation_ = 0;
+    struct GraphProfile {
+        std::size_t opens = 0, runs = 0;
+        double open_ms = 0, run_ms = 0;
+    };
+    bool dynamic_conditioning_ = false;
+    const float* dynamic_values_ = nullptr;
+    bool profiling_ = false;
+    std::mutex profile_mutex_;
+    std::map<std::string, GraphProfile> profile_;
+    struct CancellationState {
+        std::atomic<uint64_t> generation{0}, active{0};
+        std::atomic<bool> stop_lookahead{false};
+        bool cancelled() const noexcept {
+            return stop_lookahead.load() || generation.load() != active.load();
+        }
+    };
+    // Compiled models retain shared ownership of this state, never an Engine pointer.
+    std::shared_ptr<CancellationState> cancellation_ = std::make_shared<CancellationState>();
 };
 
 // --- planning and streaming ---------------------------------------------------------------------------------------
@@ -164,6 +190,11 @@ struct PlanChunk {
     std::string text, source_text;
     bool paragraph_end = false;
     Json to_json() const;
+};
+
+struct SpeechRecord {
+    std::string text, voice, language;
+    std::optional<std::string> delivery;
 };
 
 struct Plan {
@@ -180,9 +211,17 @@ struct SynthesisOptions {
     std::optional<uint64_t> seed;
     double temperature = 1.0;
     bool normalize = true;
+    bool pipeline = false;  // bounded flow lookahead, opt-in
+    double punctuation_pause_ms = 0.0;
+    double inter_chain_pause_ms = 0.0;
+    bool sample_offsets = false;
+    bool alignment = false;
+    uint32_t viseme_profiles = 0;
 };
 
 Plan plan_text(Engine& engine, const SynthesisOptions& options);
+Plan plan_records(Engine& engine, const std::vector<SpeechRecord>& records, bool normalize);
+std::vector<SpeechRecord> parse_group_records(const SpeechRecord& defaults);
 
 struct StreamEvent {
     enum Type { kPlan = 1, kChunkStarted = 2, kAudio = 3, kDone = 4 };

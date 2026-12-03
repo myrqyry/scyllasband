@@ -16,9 +16,10 @@ namespace {
 
 const char* kUsage =
     "usage: scyllasband_speak --bundle DIR --voice ID (--text TEXT | --file PATH) [--output OUT.wav]\n"
+    "  [--group] [--pause-ms 0..60000] (group: voice can be provided by inline tags)\n"
     "  [--language CODE] [--delivery SPEC] [--speed 1.0] [--steps N] [--sampler heun|euler] [--seed N]\n"
     "  [--temperature 1.0] [--threads N] [--accelerator cpu|gpu|auto|ane] [--no-normalize] [--metadata OUT.json]\n"
-    "  [--plan-only] [--stream] [--warmup] [--timings N]\n"
+    "  [--punctuation-pause-ms 0..500] [--alignment] [--viseme-profile ovr|arkit|live2d|all] [--cache-dir DIR] [--plan-only] [--stream] [--warmup] [--pipeline] [--timings N]\n"
     "  --timings N: speak the text N times in this process and print load, warm-up and per-request first-audio and total\n"
     "  times as JSON (the first request includes opening its graphs; later ones show a warm runtime)\n";
 
@@ -57,11 +58,15 @@ int fail(const char* what) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string bundle, text, output, metadata_path, sampler, accelerator = "cpu";
+    std::string bundle, text, output, metadata_path, sampler, cache_dir, accelerator = "cpu";
     ScyllasBandRequest request;
     scyllasband_request_init(&request);
+    ScyllasBandTimingV3 extended_timing;
+    scyllasband_timing_v3_init(&extended_timing);
+    auto& speech_timing = extended_timing.base.base;
     std::string voice, language, delivery;
-    bool plan_only = false, stream = false, warm = false;
+    bool plan_only = false, stream = false, warm = false, pipeline = false, group = false;
+    double chain_pause = 0;
     int threads = 0, timings = 0;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -87,6 +92,17 @@ int main(int argc, char** argv) {
         else if (arg == "--sampler") sampler = value();
         else if (arg == "--seed") request.seed = std::stoull(value()), request.has_seed = 1;
         else if (arg == "--temperature") request.temperature = std::stof(value());
+        else if (arg == "--punctuation-pause-ms") speech_timing.punctuation_pause_ms = std::stod(value());
+        else if (arg == "--alignment") extended_timing.base.alignment = 1;
+        else if (arg == "--viseme-profile") {
+            const auto profile = value();
+            if (profile == "ovr") extended_timing.profiles |= SCYLLASBAND_VISEME_OVR;
+            else if (profile == "arkit") extended_timing.profiles |= SCYLLASBAND_VISEME_ARKIT;
+            else if (profile == "live2d") extended_timing.profiles |= SCYLLASBAND_VISEME_LIVE2D;
+            else if (profile == "all") extended_timing.profiles |= 7;
+            else { std::fprintf(stderr, "unknown viseme profile %s\n", profile.c_str()); return 2; }
+            extended_timing.base.alignment = 1;
+        }
         else if (arg == "--threads") threads = std::stoi(value());
         else if (arg == "--accelerator") accelerator = value();
         else if (arg == "--no-normalize") request.normalize_text = 0;
@@ -95,18 +111,22 @@ int main(int argc, char** argv) {
         else if (arg == "--plan-only") plan_only = true;
         else if (arg == "--stream") stream = true;
         else if (arg == "--warmup") warm = true;
+        else if (arg == "--pipeline") pipeline = true;
+        else if (arg == "--group") group = true;
+        else if (arg == "--pause-ms") chain_pause = std::stod(value());
+        else if (arg == "--cache-dir") cache_dir = value();
         else if (arg == "--timings") timings = std::stoi(value());
         else {
             std::fprintf(stderr, "unknown argument %s\n%s", arg.c_str(), kUsage);
             return 2;
         }
     }
-    if (bundle.empty() || voice.empty() || text.empty()) {
+    if (bundle.empty() || (!group && voice.empty()) || text.empty() || (!group && chain_pause != 0)) {
         std::fprintf(stderr, "%s", kUsage);
         return 2;
     }
     request.text = text.c_str();
-    request.voice_id = voice.c_str();
+    request.voice_id = voice.empty() ? nullptr : voice.c_str();
     request.language = language.empty() ? nullptr : language.c_str();
     request.delivery = delivery.empty() ? nullptr : delivery.c_str();
     request.sampler = sampler == "euler" ? SCYLLASBAND_SAMPLER_EULER : sampler == "heun" ? SCYLLASBAND_SAMPLER_HEUN : SCYLLASBAND_SAMPLER_DEFAULT;
@@ -120,12 +140,17 @@ int main(int argc, char** argv) {
                                                   : SCYLLASBAND_ACCELERATOR_CPU;
     ScyllasBandRuntime* runtime = nullptr;
     const auto load_start = std::chrono::steady_clock::now();
-    if (scyllasband_runtime_create(&options, &runtime) != SCYLLASBAND_OK) return fail("cannot load the bundle");
+    if (scyllasband_runtime_create_with_cache(&options, cache_dir.empty() ? nullptr : cache_dir.c_str(), &runtime) != SCYLLASBAND_OK) return fail("cannot load the bundle");
     const double load_ms = milliseconds_since(load_start);
+    if (pipeline && scyllasband_runtime_set_pipeline(runtime, 1) != SCYLLASBAND_OK) {
+        const int status = fail("cannot enable pipeline");
+        scyllasband_runtime_destroy(runtime);
+        return status;
+    }
     double warmup_ms = 0.0;
     if (warm) {
         const auto start = std::chrono::steady_clock::now();
-        if (scyllasband_warmup(runtime, voice.c_str()) != SCYLLASBAND_OK) return fail("warm-up failed");
+        if (scyllasband_warmup(runtime, request.voice_id) != SCYLLASBAND_OK) return fail("warm-up failed");
         warmup_ms = milliseconds_since(start);
     }
 
@@ -149,7 +174,8 @@ int main(int argc, char** argv) {
                 }
                 return 0;
             };
-            if (scyllasband_synthesize_stream(runtime, &request, callback, &timing) != SCYLLASBAND_OK) {
+            if ((group ? scyllasband_synthesize_group_stream(runtime, &request, &speech_timing, chain_pause, callback, &timing) :
+                         scyllasband_synthesize_stream_with_timing(runtime, &request, &speech_timing, callback, &timing)) != SCYLLASBAND_OK) {
                 status = fail("synthesis failed");
                 break;
             }
@@ -160,7 +186,7 @@ int main(int argc, char** argv) {
         std::printf("]}\n");
     } else if (plan_only) {
         char* plan = nullptr;
-        if (scyllasband_plan_json(runtime, &request, &plan) != SCYLLASBAND_OK) status = fail("planning failed");
+        if ((group ? scyllasband_plan_group_json(runtime, &request, &plan) : scyllasband_plan_json(runtime, &request, &plan)) != SCYLLASBAND_OK) status = fail("planning failed");
         else std::printf("%s\n", plan);
         scyllasband_string_free(plan);
     } else if (stream) {
@@ -177,11 +203,13 @@ int main(int argc, char** argv) {
             }
             return 0;
         };
-        if (scyllasband_synthesize_stream(runtime, &request, callback, &state) != SCYLLASBAND_OK) status = fail("synthesis failed");
+        if ((group ? scyllasband_synthesize_group_stream(runtime, &request, &speech_timing, chain_pause, callback, &state) :
+                    scyllasband_synthesize_stream_with_timing(runtime, &request, &speech_timing, callback, &state)) != SCYLLASBAND_OK) status = fail("synthesis failed");
         else if (!output.empty()) write_wav(output, state.samples.data(), static_cast<int64_t>(state.samples.size()), state.rate);
     } else {
         ScyllasBandAudio audio{};
-        if (scyllasband_synthesize(runtime, &request, &audio) != SCYLLASBAND_OK) {
+        if ((group ? scyllasband_synthesize_group(runtime, &request, &speech_timing, chain_pause, &audio) :
+                     scyllasband_synthesize_with_timing(runtime, &request, &speech_timing, &audio)) != SCYLLASBAND_OK) {
             status = fail("synthesis failed");
         } else {
             if (!output.empty()) write_wav(output, audio.samples, audio.sample_count, audio.sample_rate);

@@ -9,7 +9,6 @@ namespace scyllasband {
 namespace {
 
 using namespace unicode;
-constexpr std::size_t kCacheSize = 256;
 const std::string kWordBoundary = "<word_boundary>";
 const std::string kSilence = "<sil>";
 
@@ -143,15 +142,9 @@ Phonemized G2P::phonemize(const std::string& text, const std::string& language) 
     std::string model = model_language(language);
     std::string key = model + '\x1f' + text;
     std::lock_guard<std::mutex> lock(mutex_);
-    for (auto it = cache_.begin(); it != cache_.end(); ++it) {
-        if (it->first == key) {
-            cache_.splice(cache_.begin(), cache_, it);
-            return cache_.front().second;
-        }
-    }
+    if (const auto* cached = cache_.get(key)) return *cached;
     Phonemized result = run(decode(text), model);
-    cache_.emplace_front(key, result);
-    if (cache_.size() > kCacheSize) cache_.pop_back();
+    cache_.put(std::move(key), result);
     return result;
 }
 
@@ -220,15 +213,9 @@ Phonemized G2P::run(const Text& text, const std::string& language) {
 
 G2P::Prediction G2P::predict_segment(const Text& text, const std::string& language) {
     const std::string key = language + '\x1f' + encode(text);
-    for (auto it = segment_cache_.begin(); it != segment_cache_.end(); ++it) {
-        if (it->first == key) {
-            segment_cache_.splice(segment_cache_.begin(), segment_cache_, it);
-            return segment_cache_.front().second;
-        }
-    }
+    if (const auto* cached = segment_cache_.get(key)) return *cached;
     Prediction prediction = predict_repaired(text, language);
-    segment_cache_.emplace_front(key, prediction);
-    if (segment_cache_.size() > kCacheSize) segment_cache_.pop_back();
+    segment_cache_.put(key, prediction);
     return prediction;
 }
 
@@ -240,20 +227,19 @@ G2P::Prediction G2P::predict_repaired(const Text& text, const std::string& langu
     if (word.empty()) return prediction;
     std::string key = language + '\x1f' + encode(word);
     std::vector<std::string> isolated;
-    bool cached = false;
-    for (const auto& entry : word_cache_) {
-        if (entry.first == key) {
-            isolated = entry.second;
-            cached = true;
-            break;
+    if (const auto* cached = word_cache_.get(key)) {
+        isolated = *cached;
+    } else {
+        // Preserve the isolated reference cache without predicting the same input twice.
+        const bool ascii = std::all_of(text.begin(), text.end(), [](char32_t c) { return c < 128; });
+        if (text == word || (ascii && lowercase_ && lower(text) == word)) {
+            isolated = prediction.phones;
+        } else {
+            Prediction alone = predict_raw(word, language);
+            apply_overrides(alone, word, language);
+            isolated = std::move(alone.phones);
         }
-    }
-    if (!cached) {
-        Prediction alone = predict_raw(word, language);
-        apply_overrides(alone, word, language);
-        isolated = alone.phones;
-        word_cache_.emplace_front(key, isolated);
-        if (word_cache_.size() > kCacheSize) word_cache_.pop_back();
+        word_cache_.put(std::move(key), isolated);
     }
     std::vector<std::string>& phrase = prediction.phones;
     if (phrase.empty() || isolated.empty()) return prediction;

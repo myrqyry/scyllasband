@@ -244,7 +244,12 @@ class G2PFrontend:
         with self._lock:
             isolated = self._word_cache.get(key)
         if isolated is None:
-            isolated_prediction = self._apply_overrides(self._predict_raw(word, language=language), text=word, language=language)
+            # An identical isolated input needs no second graph invocation. Cache its
+            # already-overridden phones for later multi-word terminal repairs.
+            same_input = text == word or (text.isascii() and bool(self.tokenizer.get("lowercase", True))
+                                          and text.lower() == word)
+            isolated_prediction = (prediction if same_input else
+                                   self._apply_overrides(self._predict_raw(word, language=language), text=word, language=language))
             isolated = tuple(str(p) for p in isolated_prediction.get("phones", []))
             with self._lock:
                 self._word_cache[key] = isolated

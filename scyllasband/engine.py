@@ -18,11 +18,12 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import threading
+import time
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
-from .events import frame_events, frames_to_durations, modifier_bits
+from .events import frame_events, frames_to_durations, modifier_bits, enforce_punctuation_pause_floor
 from .g2p import SILENCE, G2PFrontend
 
 GRAPH_CONTRACT = "scyllasband_measured_delivery_v2"
@@ -104,6 +105,7 @@ class Engine:
         assets = self.manifest["assets"]
         vocab = json.loads((self.bundle_dir / assets["phone_vocab"]).read_text(encoding="utf-8"))
         self.phone_to_id: dict[str, int] = {str(k): int(v) for k, v in dict(vocab.get("token_to_id", vocab)).items()}
+        self.id_to_phone: dict[int, str] = {v: k for k, v in self.phone_to_id.items()}
         self.voice_to_id = _index(self.bundle_dir / assets["voice_index"])
         self.language_to_id = _index(self.bundle_dir / assets["language_index"])
         self.bits = modifier_bits(self.phone_to_id)
@@ -126,6 +128,7 @@ class Engine:
         self.g2p_buckets = sorted((int(b["text_tokens"]), str(b["component"])) for b in controls.get("g2p_buckets") or [])
         self._session_factory = session_factory or self._onnx_session
         self._sessions: dict[str, Any] = {}
+        self._profile: dict[str, dict[str, Any]] | None = None
         self._lock = threading.RLock()
         self.g2p = G2PFrontend(self.bundle_dir, assets, controls, self.phone_to_id, infer=self._g2p)
 
@@ -136,11 +139,39 @@ class Engine:
     def session(self, name: str) -> Any:
         with self._lock:
             if name not in self._sessions:
-                self._sessions[name] = self._session_factory(name, self.manifest["components"][name])
+                if self._profile is None:
+                    self._sessions[name] = self._session_factory(name, self.manifest["components"][name])
+                else:
+                    start = time.perf_counter()
+                    self._sessions[name] = self._session_factory(name, self.manifest["components"][name])
+                    self._record_profile(name, "open", (time.perf_counter()-start)*1000)
             return self._sessions[name]
 
     def _run(self, name: str, **feeds: np.ndarray) -> np.ndarray:
-        return self.session(name).run(feeds)
+        session = self.session(name)
+        if self._profile is None:
+            return session.run(feeds)
+        start = time.perf_counter()
+        result = session.run(feeds)
+        self._record_profile(name, "run", (time.perf_counter()-start)*1000)
+        return result
+
+    def _record_profile(self, name, phase, ms):
+        with self._lock:
+            if self._profile is not None:
+                row = self._profile.setdefault(name, dict(opens=0,runs=0,open_ms=0.,run_ms=0.))
+                row[phase+"s"] += 1
+                row[phase+"_ms"] += ms
+
+    def set_profiling(self, enabled: bool):
+        """Reset counters, enable/disable between requests; retain sessions."""
+        with self._lock:
+            self._profile = {} if enabled else None
+
+    def profile_snapshot(self):
+        with self._lock:
+            return dict(enabled=self._profile is not None,
+                        components={k:dict(v) for k,v in (self._profile or {}).items()})
 
     def _g2p(self, text: np.ndarray) -> np.ndarray:
         """G2P logits for padded text ids [1, tokens]; padding is masked, so a narrower graph gives the same logits."""
@@ -183,7 +214,7 @@ class Engine:
 
     # --- synthesis ----------------------------------------------------------------------------------------------------
     def durations(self, sentence: Sentence, *, voice: int, language: int, delivery: tuple[np.ndarray, np.ndarray],
-                  speed: float = 1.0) -> list[int]:
+                  speed: float = 1.0, punctuation_pause_ms: float = 0.0) -> list[int]:
         target = [self.phone_to_id[p] for p in sentence.phones]
         if len(target) > self.span_width:
             raise OverlongError(f"Sentence has {len(target)} phones, but this bundle supports at most {self.span_width}.",
@@ -195,7 +226,12 @@ class Engine:
         frames = self._run("duration_predictor", span_phone_ids=ids, span_segment_ids=segs, span_mask=mask,
                            voice_id=_scalar(voice), language_id=_scalar(language), delivery_values=values, delivery_present=present)
         offset = int(((segs == 0) & mask).sum())
-        return frames_to_durations(frames[0, offset:offset + len(target)].tolist(), sentence.phones, scale=1.0 / float(speed))
+        predicted = frames_to_durations(frames[0, offset:offset + len(target)].tolist(),
+                                        sentence.phones, scale=1.0 / float(speed))
+        return enforce_punctuation_pause_floor(sentence.phones, predicted,
+                                               pause_ms=punctuation_pause_ms, speed=speed,
+                                               sample_rate=int(self.manifest['audio']['sample_rate']),
+                                               samples_per_frame=LATENT_HOP)
 
     def synthesize_sentence(self, sentence: Sentence, *, voice: str, language: str, delivery: tuple[np.ndarray, np.ndarray],
                             prefix: np.ndarray | None = None, steps: int = 8, sampler: str = "heun", speed: float = 1.0,
@@ -232,17 +268,32 @@ class Engine:
             rng = rng if rng is not None else np.random.default_rng()
             noise = rng.standard_normal((self.latent_dim, length)).astype(np.float32) * float(noise_scale)
         x[0, :, :length] = noise
-        heun = str(sampler).lower() == "heun"
-        fused = self.flow_graphs.get(frames) if (str(sampler).lower(), int(steps)) == self.fused_flow else None
+        sampler_name = str(sampler).lower()
+        if sampler_name not in ("euler", "heun", "midpoint", "rk4") or int(steps) <= 0:
+            raise ValueError("sampler must be euler, heun, midpoint or rk4 with positive steps")
+        fused = self.flow_graphs.get(frames) if (sampler_name, int(steps)) == self.fused_flow else None
         if fused is not None:
             x = self._run(fused, noise=x, **feeds)
+        dt = 1.0 / int(steps)
+        time = lambda t: np.array([t], dtype=np.float32)
+        def velocity(state, at):
+            return self._run(vector_name, noise=state, time=time(at), **feeds)
         for step in range(0 if fused is not None else int(steps)):
-            a = self._run(vector_name, noise=x, time=np.array([step / steps], np.float32), **feeds)
-            if heun:
-                b = self._run(vector_name, noise=x + a / steps, time=np.array([(step + 1) / steps], np.float32), **feeds)
-                x = x + (a + b) / (2 * steps)
+            t0 = step * dt
+            k1 = velocity(x, t0)
+            if sampler_name == "euler":
+                x = x + dt * k1
+            elif sampler_name == "heun":
+                k2 = velocity((x + dt * k1) * mask[:, None, :], t0 + dt)
+                x = x + 0.5 * dt * (k1 + k2)
+            elif sampler_name == "midpoint":
+                kmid = velocity((x + 0.5 * dt * k1) * mask[:, None, :], t0 + 0.5 * dt)
+                x = x + dt * kmid
             else:
-                x = x + a / steps
+                k2 = velocity((x + 0.5 * dt * k1) * mask[:, None, :], t0 + 0.5 * dt)
+                k3 = velocity((x + 0.5 * dt * k2) * mask[:, None, :], t0 + 0.5 * dt)
+                k4 = velocity((x + dt * k3) * mask[:, None, :], t0 + dt)
+                x = x + (dt / 6.0) * (k1 + 2 * k2 + 2 * k3 + k4)
             x = x * mask[:, None, :]
         metadata = dict(phones=sentence.phones, durations=durations, latent_frames=length, bucket=frames, steps=int(steps), sampler=sampler,
                         fused_flow=fused is not None,
@@ -272,9 +323,7 @@ class Engine:
         return np.clip(np.pad(audio, (0, length - audio.size)), -1.0, 1.0)
 
     def _id_to_token(self, index: int) -> str:
-        if not hasattr(self, "_tokens"):
-            self._tokens = {v: k for k, v in self.phone_to_id.items()}
-        return self._tokens[int(index)]
+        return self.id_to_phone[int(index)]
 
 
 def _index(path: Path) -> dict[str, int]:

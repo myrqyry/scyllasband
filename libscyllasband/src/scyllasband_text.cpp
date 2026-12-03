@@ -468,6 +468,7 @@ Text normalize_punctuation_step(const Text& input, const std::string& lang) {
     for (char32_t cp : input) {
         if (!((cp >= 0x200B && cp <= 0x200D) || cp == 0xFEFF)) value.push_back(cp);
     }
+    value = replace_char(value, '*', U" ");  // scene breaks and Markdown emphasis
     // _normalize_dash_contract
     value = collapse_spaces(hyphen_runs_to_pause(dashes_to_pause(value)));
     // _UNICODE_TRANSLATION

@@ -12,6 +12,15 @@ Release **`v2-20261020`**. The [Scylla's Band runtime](https://github.com/lowkey
 
 The model exposes **energy, tension, valence and assertiveness** on **0–4 scales with neutral at 2**. Combining the controls changes the generated delivery; a request is not a guarantee of a particular perceived emotion or exact external scorer value.
 
+## Runtime branch note
+
+This model card describes the upstream trained fourteen-voice release.
+The [v2 integration guide](docs/integration.md) describes branch-specific
+runtime additions and qualification. The [experimental Voice Studio](docs/voice-studio.md)
+derives new local conditioning rows from the exact LiteRT export; it
+does not change the official model roster or training claims. Listening
+quality of derived voices is not established by numerical parity.
+
 ## Quick start
 
 Install the [runtime](https://github.com/lowkeytea/scyllasband) (`pip install -e .` from a checkout), then:

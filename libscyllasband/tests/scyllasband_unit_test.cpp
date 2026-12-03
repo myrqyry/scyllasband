@@ -14,6 +14,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -79,6 +80,37 @@ void events_suite(const Json& fixture) {
 }
 
 void durations_suite(const Json& fixture) {
+    // Explicit punctuation cases from the reference's nominal 260ms table.
+    const std::vector<std::string> marks = {"<pause_comma>", "<pause_semicolon>", "<pause_colon>",
+        "<pause_dash>", "<end_stmt>", "<end_question>", "<end_exclaim>", "<ellipsis>"};
+    const std::vector<int> floors = {5, 7, 7, 6, 12, 14, 13, 18};
+    for (std::size_t i = 0; i < marks.size(); ++i) {
+        const std::vector<std::string> phones = {"<sil>", "a", marks[i], "<sil>", "b", "<sil>"};
+        const std::vector<int> predicted = {2, 3, 0, 1, 4, 2};
+        auto expected = predicted;
+        expected[3] = floors[i];
+        expect(enforce_punctuation_pause_floor(phones, predicted, 260, 1, 24000, 512) == expected,
+               "punctuation floor " + marks[i]);
+        expect(enforce_punctuation_pause_floor(phones, predicted, 0, 1, 24000, 512) == predicted,
+               "zero floor preserves " + marks[i]);
+        expected[3] = 100;
+        expect(enforce_punctuation_pause_floor(phones, expected, 500, 1, 24000, 512) == expected,
+               "floor never shortens " + marks[i]);
+    }
+    const std::vector<std::string> phones = {"<sil>", "a", "<end_question>", "<end_exclaim>", "<sil>",
+                                             "b", "<pause_comma>", "ˈ", "<sil>"};
+    const std::vector<int> predicted = {1, 3, 0, 0, 1, 4, 0, 0, 2};
+    expect(enforce_punctuation_pause_floor(phones, predicted, 260, 1.5, 24000, 512) ==
+           std::vector<int>({1, 3, 0, 0, 9, 4, 0, 0, 2}), "adjacent marks use maximum, modifier stops scan");
+    // 2.5 and 3.5 frames round to the nearest even integer.
+    expect(enforce_punctuation_pause_floor({"<end_stmt>", "<sil>"}, {0, 0}, 250, 1, 1000, 100) ==
+           std::vector<int>({0, 2}), "half-even lower tie");
+    expect(enforce_punctuation_pause_floor({"<end_stmt>", "<sil>"}, {0, 0}, 350, 1, 1000, 100) ==
+           std::vector<int>({0, 4}), "half-even upper tie");
+    bool rejected = false;
+    try { enforce_punctuation_pause_floor({"<end_stmt>", "<sil>"}, {0, 0}, 500, 1e-30, 24000, 512); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    expect(rejected, "pause frame overflow rejected");
     for (const Json& c : fixture.get("cases").elements()) {
         std::vector<float> values;
         for (const Json& v : c.get("values").elements()) values.push_back(static_cast<float>(v.num()));
@@ -98,6 +130,17 @@ void context_suite(const Json& fixture) {
 }
 
 void delivery_suite(const Json& fixture) {
+    {
+        Delivery default_range = Delivery::parse("energy=4,tension=0");
+        expect(default_range.axes[0].value() == 2.3 && default_range.axes[1].value() == 1.0, "default clamp unchanged");
+        Delivery wide = Delivery::parse("range=expanded,energy=4,tension=0");
+        expect(wide.axes[0].value() == 4.0 && wide.axes[1].value() == 0.0, "native expanded range");
+        expect(Delivery::parse(wide.spec().c_str()).axes[0].value() == 4.0, "expanded range survives serializing delivery spec");
+        bool rejected = false;
+        try { Delivery::parse("range=weird,energy=4"); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        expect(rejected, "reject unsupported range mode");
+    }
     for (const Json& c : fixture.get("cases").elements()) {
         const Json& spec = c.get("spec");
         const std::string text = spec.str();
@@ -184,12 +227,15 @@ void unicode_suite(const Json& fixture) {
 // frames * 512 - 256 samples of 0.1.
 class FakeGraph : public Graph {
 public:
-    FakeGraph(std::string name, float frames_per_phone, const Json& tokenizer) : name_(std::move(name)), frames_per_phone_(frames_per_phone) {
+    FakeGraph(std::string name, float frames_per_phone, const Json& tokenizer, std::shared_ptr<int> vector_calls = nullptr,
+              std::shared_ptr<std::map<std::string, int>> graph_calls = nullptr)
+        : name_(std::move(name)), frames_per_phone_(frames_per_phone), vector_calls_(std::move(vector_calls)), graph_calls_(std::move(graph_calls)) {
         for (const auto& [symbol, id] : tokenizer.get("text_symbols").items()) text_[id.integer()] = symbol;
         for (const auto& [id, symbol] : tokenizer.get("phoneme_symbols").items()) phonemes_[symbol.str()] = std::stoll(id);
     }
 
     GraphOutput run(const std::vector<TensorView>& inputs) override {
+        if (graph_calls_) ++(*graph_calls_)[name_];
         const TensorView& first = inputs.front();
         std::size_t count = 1;
         for (int64_t dim : first.shape) count *= static_cast<std::size_t>(dim);
@@ -197,6 +243,7 @@ public:
         if (name_ == "duration_predictor") return GraphOutput{first.shape, std::vector<float>(count, frames_per_phone_)};
         if (name_ == "vector_context_encoder") return GraphOutput{{1, 512}, std::vector<float>(512, 0.0f)};
         if (name_.rfind("vector_estimator", 0) == 0) {
+            if (vector_calls_) ++*vector_calls_;
             const float* x = static_cast<const float*>(first.data);
             GraphOutput out{first.shape, std::vector<float>(count)};
             for (std::size_t i = 0; i < count; ++i) out.values[i] = -x[i];
@@ -229,21 +276,28 @@ private:
 
     std::string name_;
     float frames_per_phone_;
+    std::shared_ptr<int> vector_calls_;
+    std::shared_ptr<std::map<std::string, int>> graph_calls_;
     std::map<int64_t, std::string> text_;
     std::map<std::string, int64_t> phonemes_;
 };
 
 class FakeBackend : public Backend {
 public:
-    FakeBackend(float frames_per_phone, Json tokenizer) : frames_per_phone_(frames_per_phone), tokenizer_(std::move(tokenizer)) {}
+    FakeBackend(float frames_per_phone, Json tokenizer, std::shared_ptr<int> vector_calls = nullptr,
+                std::shared_ptr<std::map<std::string, int>> graph_calls = nullptr)
+        : frames_per_phone_(frames_per_phone), tokenizer_(std::move(tokenizer)), vector_calls_(std::move(vector_calls)),
+          graph_calls_(std::move(graph_calls)) {}
     const char* name() const override { return "onnx"; }
     std::unique_ptr<Graph> open(const std::string& component, const Json&) override {
-        return std::make_unique<FakeGraph>(component, frames_per_phone_, tokenizer_);
+        return std::make_unique<FakeGraph>(component, frames_per_phone_, tokenizer_, vector_calls_, graph_calls_);
     }
 
 private:
     float frames_per_phone_;
     Json tokenizer_;
+    std::shared_ptr<int> vector_calls_;
+    std::shared_ptr<std::map<std::string, int>> graph_calls_;
 };
 
 // The fake bundle's files, written to a temporary directory for the engine to load.
@@ -285,6 +339,91 @@ void targets_suite(const Json& fixture) {
     const Json& streams = fixture.get("streams");
     const FakeBundle bundle(streams.get("bundle"));
     const Json& tokenizer = streams.get("bundle").get("assets/g2p/tokenizer.json");
+    // The optional fused-flow and narrow G2P graphs are still part of the bundle contract.
+    {
+        Json files = streams.get("bundle");
+        Json manifest = files.get("manifest.json");
+        Json controls = manifest.get("controls");
+        Json target_buckets = controls.get("target_buckets");
+        Json buckets = target_buckets.get("buckets");
+        buckets.elements().front().set("vector_flow", Json("vector_flow_8"));
+        target_buckets.set("buckets", buckets);
+        controls.set("target_buckets", target_buckets);
+        controls.set("g2p_buckets", Json::Array{Json::Object{{"text_tokens", Json(16)}, {"component", Json("g2p_16")}}});
+        manifest.set("controls", controls);
+        Json components = manifest.get("components");
+        Json flow = components.get("vector_estimator_8");
+        Json::Array flow_inputs;
+        for (const Json& input : flow.get("inputs").elements()) {
+            if (input.str() != "time") flow_inputs.push_back(input);
+        }
+        flow.set("inputs", flow_inputs);
+        components.set("vector_flow_8", flow);
+        components.set("g2p_16", components.get("g2p"));
+        manifest.set("components", components);
+        auto validate = [&](const Json& candidate) {
+            Json changed = files;
+            changed.set("manifest.json", candidate);
+            FakeBundle optional_bundle(changed);
+            BackendOptions backend;
+            backend.bundle_dir = optional_bundle.dir.string();
+            Engine engine(backend, std::make_unique<FakeBackend>(1.0f, tokenizer));
+        };
+        validate(manifest);  // valid optional specs and existing artifacts remain accepted
+        for (const std::string component : {"vector_flow_8", "g2p_16"}) {
+            for (const std::string problem : {"missing", "wrong inputs", "missing artifact"}) {
+                Json broken = manifest;
+                Json bad_components = components;
+                Json spec = components.get(component);
+                if (problem == "missing") {
+                    spec = Json();
+                } else if (problem == "wrong inputs") {
+                    spec.set("inputs", Json::Array{Json("unexpected")});
+                } else {
+                    spec.set("artifacts", Json::Object{{"onnx", Json::Object{{"path", Json("missing.onnx")}}}});
+                }
+                bad_components.set(component, spec);
+                broken.set("components", bad_components);
+                try {
+                    validate(broken);
+                    expect(false, component + " accepted with " + problem);
+                } catch (const std::invalid_argument& error) {
+                    expect(std::string(error.what()).find(component) != std::string::npos,
+                           component + " validation identifies " + problem);
+                }
+            }
+        }
+    }
+    // Regression: an empty plan must be an invalid argument, not an out-of-range
+    // lookup later in the C ABI's plan callback.
+    {
+        BackendOptions backend;
+        backend.bundle_dir = bundle.dir.string();
+        Engine engine(backend, std::make_unique<FakeBackend>(1.0f, tokenizer));
+        expect(engine.default_steps() == 4, "v2 missing-manifest steps fallback");
+        expect(engine.default_sampler() == "euler", "v2 missing-manifest sampler fallback");
+        SynthesisOptions plan_options;
+        plan_options.text = "ab.";
+        plan_options.voice = "scylla";
+        const Json standard = plan_text(engine, plan_options).to_json();
+        expect(standard.get("chunks")[0].has("expand_delivery_range") &&
+               !standard.get("chunks")[0].get("expand_delivery_range").boolean(),
+               "standard plan serializes explicit delivery range");
+        plan_options.has_delivery = true;
+        plan_options.delivery_spec = "range=expanded,energy=3.5";
+        const Json expanded = plan_text(engine, plan_options).to_json();
+        expect(expanded.get("chunks")[0].get("expand_delivery_range").boolean(),
+               "expanded plan reports actual delivery range");
+        SynthesisOptions options;
+        options.steps = 1;
+        options.sampler = "heun";
+        try {
+            synthesize_plan_stream(engine, Plan{}, options, [](const StreamEvent&) { return true; });
+            expect(false, "empty plan was accepted");
+        } catch (const std::invalid_argument& error) {
+            expect(std::string(error.what()) == "Nothing to speak: the text has no words", "empty plan invalid-argument error");
+        }
+    }
     for (const Json& c : streams.get("cases").elements()) {
         const std::string name = "stream '" + c.get("name").str() + "'";
         BackendOptions backend;
@@ -309,6 +448,25 @@ void targets_suite(const Json& fixture) {
         options.steps = 1;
         options.sampler = "heun";
         options.seed = 0;
+        if (c.get("name").str() == "chains") {
+            auto counts = std::make_shared<std::map<std::string, int>>();
+            Engine isolated(backend, std::make_unique<FakeBackend>(1.0f, tokenizer, nullptr, counts));
+            Plan single;
+            single.chunks.push_back(plan.chunks.front());
+            int audio_chunks = 0;
+            synthesize_plan_stream(isolated, single, options, [&](const StreamEvent& event) {
+                if (event.type == StreamEvent::kAudio) {
+                    ++audio_chunks;
+                    expect(event.metadata.get("latent_frames").integer() == 4, "single-word target frames");
+                }
+                return true;
+            });
+            expect(audio_chunks == 1, "single-word target emitted once");
+            expect(counts->at("duration_predictor") == 1, "reuse measured target duration");
+            expect(counts->at("g2p") == 1, "single word avoids repeated G2P");
+            isolated.phonemize("ab ab.", "en_us");
+            expect(counts->at("g2p") == 2, "single word seeds terminal reference cache");
+        }
         std::vector<Json> spoken;
         try {
             synthesize_plan_stream(engine, plan, options, [&](const StreamEvent& event) {
@@ -318,6 +476,26 @@ void targets_suite(const Json& fixture) {
         } catch (const std::exception& error) {
             expect(false, name + ": " + error.what());
             continue;
+        }
+        // Both new solvers must exercise every unfused estimator stage.
+        // A higher-order algorithm is not equivalent to the old Euler fallback.
+        if (c.get("name").str() == streams.get("cases")[0].get("name").str()) {
+            for (const auto& [solver, evaluations] : std::vector<std::pair<std::string, int>>{
+                     {"euler", 2}, {"heun", 4}, {"midpoint", 4}, {"rk4", 8}}) {
+                auto count = std::make_shared<int>(0);
+                Engine separate(backend, std::make_unique<FakeBackend>(
+                    static_cast<float>(c.get("frames_per_phone").num()), tokenizer, count));
+                SynthesisOptions sample = options;
+                sample.sampler = solver;
+                sample.steps = 2;
+                int outputs = 0;
+                synthesize_plan_stream(separate, plan, sample, [&](const StreamEvent& event) {
+                    if (event.type == StreamEvent::kAudio) ++outputs;
+                    return true;
+                });
+                expect(*count == outputs * evaluations, "solver " + solver + " evaluation count " +
+                       std::to_string(*count) + " expected " + std::to_string(outputs * evaluations));
+            }
         }
         const auto& want = c.get("targets").elements();
         expect(spoken.size() == want.size(), name + ": " + std::to_string(spoken.size()) + " targets, expected " + std::to_string(want.size()));

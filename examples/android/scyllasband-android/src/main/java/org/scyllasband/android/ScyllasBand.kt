@@ -20,6 +20,10 @@ class ScyllasBand private constructor(
     var bundleInfo: ScyllasBandBundleInfo? = null
         private set
 
+    /** True only after successful native initialization from uncompressed APK model regions. */
+    var usesApkModelRegions: Boolean = false
+        private set
+
     /**
      * Installs the bundle, creates the runtime and warms it up. Blocking: call it off the main thread.
      *
@@ -31,18 +35,38 @@ class ScyllasBand private constructor(
     fun initialize(
         threadCount: Int = 0,
         accelerator: ScyllasBandAccelerator = ScyllasBandAccelerator.CPU,
+    ): ScyllasBandBundleInfo = initializeInternal(threadCount, accelerator, false)
+
+    /**
+     * Prefer model regions in the installed APK (LiteRT only). Copies only frontend assets.
+     * Compressed APK models or another backend use the original extracted installer.
+     * Call off the main thread; an already initialized runtime is unchanged.
+     */
+    @Synchronized
+    fun initializeFromApk(
+        threadCount: Int = 0,
+        accelerator: ScyllasBandAccelerator = ScyllasBandAccelerator.CPU,
+    ): ScyllasBandBundleInfo = initializeInternal(threadCount, accelerator, true)
+
+    private fun initializeInternal(
+        threadCount: Int,
+        accelerator: ScyllasBandAccelerator,
+        preferApk: Boolean,
     ): ScyllasBandBundleInfo {
         bundleInfo?.let { return it }
         require(threadCount >= 0) { "threadCount must not be negative" }
-        val bundle = ScyllasBandAssetInstaller(appContext).install()
-        return try {
-            open(bundle.absolutePath, threadCount, accelerator)
-        } catch (error: Exception) {
-            // AUTO promises a working runtime: a GPU that compiles but fails its first invoke (the warmup)
-            // is replaced by the CPU.
-            if (accelerator != ScyllasBandAccelerator.AUTO) throw error
-            Log.w(TAG, "GPU runtime failed, falling back to the CPU: ${error.message}")
-            open(bundle.absolutePath, threadCount, ScyllasBandAccelerator.CPU)
+        val installer = ScyllasBandAssetInstaller(appContext)
+        val regions = if (preferApk && ScyllasBandNative.backend() == "litert") installer.prepareApkModels() else null
+        regions.use { apk ->
+            val bundle = apk?.metadataDirectory ?: installer.install()
+            return try {
+                open(bundle.absolutePath, threadCount, accelerator, apk)
+            } catch (error: Exception) {
+                // Preserve AUTO's CPU fallback; both attempts use the same still-open descriptors.
+                if (accelerator != ScyllasBandAccelerator.AUTO) throw error
+                Log.w(TAG, "GPU runtime failed, falling back to the CPU: ${error.message}")
+                open(bundle.absolutePath, threadCount, ScyllasBandAccelerator.CPU, apk)
+            }
         }
     }
 
@@ -50,14 +74,27 @@ class ScyllasBand private constructor(
         bundlePath: String,
         threadCount: Int,
         accelerator: ScyllasBandAccelerator,
+        apk: ScyllasBandAssetInstaller.ApkModels?,
     ): ScyllasBandBundleInfo {
-        val handle = ScyllasBandNative.create(bundlePath, threadCount, accelerator.code)
+        val handle = if (apk == null) {
+            ScyllasBandNative.create(bundlePath, threadCount, accelerator.code)
+        } else {
+            val entries = apk.regions.entries.toList()
+            ScyllasBandNative.createWithModelRegions(
+                bundlePath, threadCount, accelerator.code,
+                entries.map { it.key }.toTypedArray(),
+                entries.map { it.value.parcelFileDescriptor.fd }.toIntArray(),
+                entries.map { it.value.startOffset }.toLongArray(),
+                entries.map { it.value.declaredLength }.toLongArray(),
+            )
+        }
         check(handle != 0L) { "Scylla's Band native runtime returned an invalid handle" }
         try {
             val info = parseBundleInfo(ScyllasBandNative.voicesJson(handle))
             ScyllasBandNative.warmup(handle, info.voices.first().id)
             nativeHandle = handle
             bundleInfo = info
+            usesApkModelRegions = apk != null
             return info
         } catch (error: Throwable) {
             ScyllasBandNative.destroy(handle)
@@ -68,7 +105,7 @@ class ScyllasBand private constructor(
     /**
      * Speaks [text] one sentence at a time. [onChunkStarted] reports the sentence about to be spoken and
      * [onAudioChunk] receives its mono float PCM at [ScyllasBandBundleInfo.sampleRate]; consecutive chunks
-     * join directly. A callback returns false to stop. [steps] 0 uses the bundle default (8 Heun steps).
+     * join directly. A callback returns false to stop. [steps] 0 uses the bundle default (4 Euler steps).
      * Returns false when the request was stopped by a callback or [cancel].
      */
     @Synchronized
@@ -95,6 +132,7 @@ class ScyllasBand private constructor(
             settings.language,
             settings.delivery.spec(),
             steps,
+            settings.quality.ordinal,
             seed ?: 0L,
             seed != null,
             object : ScyllasBandNativeChunkListener {
@@ -117,7 +155,73 @@ class ScyllasBand private constructor(
         )
     }
 
-    /** Stops requests already issued, at their next graph call. Safe to call from any thread. */
+    /** Opt-in timing and owned alignment metadata. Callbacks run on the calling thread.
+     * Do not invoke synthesis or close from callbacks; return false or call cancel instead. */
+    @Synchronized
+    fun synthesizeDetailedStreaming(
+        text: String, settings: ScyllasBandSegmentSettings,
+        options: ScyllasBandSpeechOptions = ScyllasBandSpeechOptions(),
+        seed: Long? = null, steps: Int = 0,
+        onChunkStarted: (Int, Int, String?) -> Boolean = { _, _, _ -> true },
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(text.isNotBlank() && options.interChainPauseMs == 0.0)
+        return detailed(0, text, settings.voiceId, settings.language, settings.delivery.spec(),
+            null, options, seed, steps, settings.quality, onChunkStarted, onAudioChunk)
+    }
+
+    @Synchronized
+    fun synthesizeRecordsStreaming(
+        records: List<ScyllasBandSpeechRecord>,
+        options: ScyllasBandSpeechOptions = ScyllasBandSpeechOptions(),
+        seed: Long? = null, steps: Int = 0, quality: ScyllasBandQuality = ScyllasBandQuality.STANDARD,
+        onChunkStarted: (Int, Int, String?) -> Boolean = { _, _, _ -> true },
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(records.isNotEmpty())
+        return detailed(1, null, null, null, null, records.toList(), options, seed, steps,
+            quality, onChunkStarted, onAudioChunk)
+    }
+
+    /** Tagged group text; defaults reset per line. Null defaults require explicit voice labels. */
+    @Synchronized
+    fun synthesizeGroupStreaming(
+        text: String,
+        options: ScyllasBandSpeechOptions = ScyllasBandSpeechOptions(),
+        seed: Long? = null, steps: Int = 0, quality: ScyllasBandQuality = ScyllasBandQuality.STANDARD,
+        defaults: ScyllasBandSegmentSettings? = null,
+        onChunkStarted: (Int, Int, String?) -> Boolean = { _, _, _ -> true },
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(text.isNotBlank())
+        return detailed(2, text, defaults?.voiceId, defaults?.language, defaults?.delivery?.spec(),
+            null, options, seed, steps, quality, onChunkStarted, onAudioChunk)
+    }
+
+    private fun detailed(
+        mode: Int, text: String?, voice: String?, language: String?, delivery: String?,
+        records: List<ScyllasBandSpeechRecord>?, options: ScyllasBandSpeechOptions,
+        seed: Long?, steps: Int, quality: ScyllasBandQuality,
+        onChunkStarted: (Int, Int, String?) -> Boolean,
+        onAudioChunk: (ScyllasBandDetailedAudioChunk) -> Boolean,
+    ): Boolean {
+        require(steps >= 0)
+        val info = checkNotNull(bundleInfo) { "Call initialize() before synthesis" }
+        return ScyllasBandNative.synthesizeDetailed(nativeHandle, mode, text, voice, language, delivery,
+            records?.map { it.text }?.toTypedArray(), records?.map { it.voiceId }?.toTypedArray(),
+            records?.map { it.language }?.toTypedArray(), records?.map { it.delivery.spec() }?.toTypedArray(),
+            steps, quality.ordinal, seed ?: 0L, seed != null, options.speed, options.normalizeText,
+            options.punctuationPauseMs, options.interChainPauseMs, options.alignment,
+            options.visemeProfiles.fold(0) { mask, p -> mask or p.bit },
+            object : ScyllasBandDetailedListener {
+                override fun onChunkStarted(chunkIndex: Int, chunkCount: Int, metadataJson: String?) =
+                    onChunkStarted(chunkIndex, chunkCount, metadataJson?.let(::chunkTextFromMetadata))
+                override fun onAudioChunk(samples: FloatArray, chunkIndex: Int, chunkCount: Int, metadataJson: String) =
+                    onAudioChunk(ScyllasBandDetailedAudioChunk(samples, chunkIndex, chunkCount, info.sampleRate, JSONObject(metadataJson)))
+            })
+    }
+
+    /** Stops issued requests at graph boundaries or during supported LiteRT CPU invocations. Safe from any thread. */
     fun cancel() {
         // Under handleLock so close() cannot destroy the runtime while this call is using it.
         synchronized(handleLock) {
@@ -131,6 +235,7 @@ class ScyllasBand private constructor(
         val handle = synchronized(handleLock) { nativeHandle.also { nativeHandle = 0L } }
         if (handle != 0L) ScyllasBandNative.destroy(handle)
         bundleInfo = null
+        usesApkModelRegions = false
     }
 
     private fun chunkTextFromMetadata(metadataJson: String): String? =

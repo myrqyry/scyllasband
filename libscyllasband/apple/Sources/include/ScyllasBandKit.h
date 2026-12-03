@@ -61,6 +61,13 @@ typedef NS_ENUM(NSInteger, SBScyllasBandComputeUnit) {
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
+/** Extra heuristic animation tracks; VRM remains available with alignment. */
+typedef NS_OPTIONS(NSUInteger, SBScyllasBandVisemeProfile) {
+    SBScyllasBandVisemeProfileOVR = 1,
+    SBScyllasBandVisemeProfileARKit = 2,
+    SBScyllasBandVisemeProfileLive2D = 4,
+};
+
 @interface SBScyllasBandRequest : NSObject <NSCopying>
 @property(nonatomic, copy) NSString *text;
 @property(nonatomic, copy) NSString *voiceIdentifier;
@@ -69,11 +76,22 @@ typedef NS_ENUM(NSInteger, SBScyllasBandComputeUnit) {
 @property(nonatomic, copy) SBScyllasBandDelivery *delivery;
 /** nil: fresh noise for every request. Sentence i of the plan uses seed + i. */
 @property(nonatomic, copy, nullable) NSNumber *seed;
-/** Flow steps; 0 uses the bundle default (8). */
+/** Flow steps; 0 uses the bundle default (4 Euler steps). */
 @property(nonatomic) NSInteger steps;
+/** Apply a compute preset (0 standard, 1 draft, 2 high, 3 ultra). Higher effort is not guaranteed to sound better. */
+@property(nonatomic) NSInteger quality;
+/** Opt into the experimental full 0–4 delivery range without changing the delivery object ABI. */
+@property(nonatomic) BOOL expandedDeliveryRange;
 /** Duration scale; 1 is the model's own pace. */
 @property(nonatomic) float speed;
 @property(nonatomic) BOOL normalizeText;
+/** Opt-in native timing and sample-indexed AUDIO metadata. */
+@property(nonatomic) double punctuationPauseMilliseconds;
+@property(nonatomic) double interChainPauseMilliseconds;
+@property(nonatomic) BOOL alignmentEnabled;
+@property(nonatomic) SBScyllasBandVisemeProfile visemeProfiles;
+/** Parse text as tagged group-speak. False preserves ordinary text. */
+@property(nonatomic) BOOL groupSpeak;
 - (instancetype)initWithText:(NSString *)text voiceIdentifier:(NSString *)voiceIdentifier NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 @end
@@ -85,6 +103,8 @@ typedef NS_ENUM(NSInteger, SBScyllasBandComputeUnit) {
 @property(nonatomic, readonly) NSInteger sampleRate;
 @property(nonatomic, readonly) NSInteger chunkIndex;
 @property(nonatomic, readonly) NSInteger chunkCount;
+/** Owned JSON from this exact PCM event for detailed/record/group requests; nil for legacy requests. */
+@property(nonatomic, copy, readonly, nullable) NSString *metadataJSON;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -125,6 +145,15 @@ typedef BOOL (^SBScyllasBandAudioChunkBlock)(SBScyllasBandAudioChunk *chunk);
  `requestCancellation` was called.
  */
 - (BOOL)synthesizeRequest:(SBScyllasBandRequest *)request
+             chunkStarted:(nullable SBScyllasBandChunkStartedBlock)chunkStarted
+               audioChunk:(SBScyllasBandAudioChunkBlock)audioChunk
+                    error:(NSError **)error;
+
+/** Structured dialogue: each record supplies text, voice, language and delivery
+ (including expandedDeliveryRange). Common request supplies all synthesis and
+ timing options; its text/voice/language/delivery/groupSpeak are ignored. */
+- (BOOL)synthesizeRecords:(NSArray<SBScyllasBandRequest *> *)records
+            commonRequest:(SBScyllasBandRequest *)commonRequest
              chunkStarted:(nullable SBScyllasBandChunkStartedBlock)chunkStarted
                audioChunk:(SBScyllasBandAudioChunkBlock)audioChunk
                     error:(NSError **)error;

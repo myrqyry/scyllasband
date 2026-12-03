@@ -22,6 +22,8 @@ bool is_punctuation_phone(const std::string& phone);
 
 // Rounded frames (half to even): punctuation and modifiers 0, <sil> may be 0, every other phone at least 1.
 std::vector<int> frames_to_durations(const std::vector<float>& values, const std::vector<std::string>& phones, double scale);
+std::vector<int> enforce_punctuation_pause_floor(const std::vector<std::string>& phones, std::vector<int> durations,
+                                                 double pause_ms, double speed, int sample_rate, int samples_per_frame);
 
 // Modifier tokens in id order, each with its own bit.
 std::map<std::string, int64_t> modifier_bits(const std::map<std::string, int>& token_to_id);
@@ -46,6 +48,7 @@ std::pair<std::vector<int64_t>, std::vector<int64_t>> balanced_context(const std
 // supported range (kDeliveryRanges). The graphs' fifth delivery input (whisper, from training) is always sent as off.
 struct Delivery {
     std::array<std::optional<double>, 4> axes{2.0, 2.0, 2.0, 2.0};
+    bool expanded_range = false;
 
     // NULL, "" or "neutral": neutral; "auto": every channel unconditioned; else "axis=value,..." pairs.
     static Delivery parse(const char* spec);

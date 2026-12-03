@@ -38,6 +38,7 @@ data class ScyllasBandDelivery(
     val valence: Float = NEUTRAL,
     val assertiveness: Float = NEUTRAL,
     val whisper: Boolean = false,
+    val expandedRange: Boolean = false,
 ) {
     init {
         require(listOf(energy, tension, valence, assertiveness).all { it.isFinite() && it in MIN..MAX }) {
@@ -45,7 +46,7 @@ data class ScyllasBandDelivery(
         }
     }
 
-    fun spec(): String = String.format(
+    fun spec(): String = (if (expandedRange) "range=expanded," else "") + String.format(
         Locale.US,
         "energy=%s,tension=%s,valence=%s,assertiveness=%s",
         format(energy),
@@ -64,13 +65,55 @@ data class ScyllasBandDelivery(
     }
 }
 
+/** Experimental compute-budget presets, not guaranteed audio-quality improvements. */
+enum class ScyllasBandQuality { STANDARD, DRAFT, HIGH, ULTRA }
+
 data class ScyllasBandSegmentSettings(
     val voiceId: String,
     val language: String,
     val delivery: ScyllasBandDelivery = ScyllasBandDelivery(),
+    val quality: ScyllasBandQuality = ScyllasBandQuality.STANDARD,
 ) {
     init {
         require(voiceId.isNotBlank()) { "voiceId must not be blank" }
         require(language.isNotBlank()) { "language must not be blank" }
     }
 }
+
+
+// Optional metadata and timing controls; the original streaming API is unchanged.
+enum class ScyllasBandVisemeProfile(internal val bit: Int) { OVR(1), ARKIT(2), LIVE2D(4) }
+
+data class ScyllasBandSpeechOptions(
+    val speed: Float = 1f,
+    val punctuationPauseMs: Double = 0.0,
+    val interChainPauseMs: Double = 0.0,
+    val alignment: Boolean = false,
+    val visemeProfiles: Set<ScyllasBandVisemeProfile> = emptySet(),
+    val normalizeText: Boolean = true,
+) {
+    init {
+        require(speed.isFinite() && speed > 0f)
+        require(punctuationPauseMs.isFinite() && punctuationPauseMs in 0.0..500.0)
+        require(interChainPauseMs.isFinite() && interChainPauseMs in 0.0..60000.0)
+        require(alignment || visemeProfiles.isEmpty()) { "Viseme profiles require alignment" }
+    }
+}
+
+data class ScyllasBandSpeechRecord(
+    val text: String,
+    val voiceId: String,
+    val language: String? = null,
+    val delivery: ScyllasBandDelivery = ScyllasBandDelivery(),
+) {
+    init { require(voiceId.isNotBlank()) }
+}
+
+/** Owned PCM and JSON from the same AUDIO event. Retain safely after callback. */
+data class ScyllasBandDetailedAudioChunk(
+    val samples: FloatArray,
+    val chunkIndex: Int,
+    val chunkCount: Int,
+    val sampleRate: Int,
+    val metadata: org.json.JSONObject,
+)

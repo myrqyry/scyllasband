@@ -1,0 +1,16 @@
+[Unit]
+Description=Scylla Lab private phone audition server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/loam/scyllasband
+ExecStart=%h/loam/scyllasband/.venv/bin/python -m uvicorn scyllasband.playground_server:app --host 127.0.0.1 --port 4336 --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

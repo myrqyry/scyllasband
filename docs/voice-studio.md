@@ -1,0 +1,123 @@
+# Voice Studio: local speaker design
+
+Voice Studio creates experimental speaker identities from two trained
+parents. It interpolates the actual model conditioning, not recorded
+waveforms. It is not arbitrary-speaker cloning, training, or a calibrated
+pitch/formant editor. A numerical parity test does not establish naturalness.
+
+## Requirements and setup
+
+Use Linux x86-64 with Tk, NumPy, LiteRT's FlatBuffer schema and
+flatbuffers available in your Python environment, and a native CPU
+LiteRT library built from this branch. Install an appropriate local
+audio player (paplay, pw-play or aplay) if direct playback is desired.
+No server, account, cloud inference or extra model downloads occur
+during audition. Download the exact pinned source **once** into a
+separate path; follow the [build instructions](integration.md#build-and-smoke-test-a-native-linux-library).
+
+```bash
+BUNDLE="$PWD/models-v2-14/litert"
+LIB="$PWD/build/native/libscyllasband_native.so"
+python -m scyllasband.voice_studio --bundle "$BUNDLE" --library "$LIB" gui
+```
+
+The source must match the qualified fourteen-voice
+`v2-20261020-apple` LiteRT manifest and conditioned graph fingerprints.
+An older ten-voice bundle, derived bundle, or v3/v4 export is rejected.
+The source remains unchanged.
+
+## Design and audition
+
+1. Choose two distinct trained parents, a new lowercase voice ID, and
+   their shared locale. English dialects may differ, so choose another
+   shared language when needed.
+2. Set the linked blend (percentage of parent B) or enable independent
+   ratios. Identity blends speaker embeddings and locale identity;
+   prosody blends reference baseline, delta, feature mask and confidence;
+   vocoder blends the waveform decoder's speaker embedding. The groups
+   are not guaranteed perceptually independent.
+3. Set audition text (1–500 characters), seed, Heun steps (1–16), speed
+   (0.5–2). The UI defaults to seed 5, four steps, speed 1.
+4. Use **Play current blend**, **Compare A / Blend / B**, or a five-point
+   sweep. Select linked or one independent sweep axis. Compare and sweep
+   save WAVs to an offline gallery; choose a clip to play directly.
+5. Optionally enable **Preview after slider changes**. A 300 ms debounce
+   and a latest-only scheduler prevent outdated results from playing.
+   Stop cancels pending playback and stops the owned player; an in-flight
+   native render may finish silently.
+6. Add preferred designs to the collection, save a recipe, and export
+   a separate static model. Save galleries explicitly before closing.
+
+The initial audition constructs one private preview-only model and keeps
+its compiled sessions resident. Changing a ratio passes 2,562 float32
+values (10,248 bytes) rather than rebuilding model weights. Previously
+unused buckets may still require setup. The session caches up to 48
+clips / 16 MiB of exact WAV bytes, keyed by all effective settings.
+Changing only the blend normally regenerates the candidate, not the
+cached parents. Closing Studio releases the runtime and temporary
+previews. The cache is not persistent storage.
+
+## Portable recipes and static exports
+
+A recipe contains no weights or audio. Schema 1 uses linked weights;
+schema 2 allows independent overrides, each falling back to weight.
+Each ratio is a finite fraction of parent B in [0,1]; 0 and 1 are exact
+parent endpoints when every group matches. Example `designs.json`:
+
+```json
+{
+  "schema": 2,
+  "blends": [
+    {"name": "silk", "a": "scylla", "b": "gwen", "weight": 0.5},
+    {"name": "ember", "a": "scylla", "b": "poppy", "weight": 0.35},
+    {"name": "dusk", "a": "felix", "b": "kincade", "weight": 0.5,
+     "identity": 0.25, "prosody": 0.75, "vocoder": 0.5}
+  ]
+}
+```
+
+Headless audition builds a disposable static bundle and saves a
+gallery. Export creates a separate ordinary bundle retaining the
+fourteen trained identities plus up to 32 custom entries.
+
+```bash
+python -m scyllasband.voice_studio --bundle "$BUNDLE" --library "$LIB" \
+  audition --recipe designs.json --output audition-new --language en_us \
+  --text "Hello there. I have something wonderful to tell you."
+python -m scyllasband.voice_studio --bundle "$BUNDLE" --library "$LIB" \
+  export --recipe designs.json --output custom-litert
+python -m scyllasband speak --bundle custom-litert --voice silk \
+  --seed 5 --steps 4 --sampler heun -o silk.wav "Hello world."
+```
+
+Recipe and export destinations must be new. The direct builder also
+accepts `--blend NAME:A:B:WEIGHT[:IDENTITY:PROSODY:VOCODER]`. Export
+writes `voice_blends.json` with provenance; new voices support the
+intersection of parent locales. The ordinary runtime consumes static
+exports; the experimental private preview graph contract requires the
+new explicit native API and is not a distribution format.
+
+## Verification and limitations
+
+All fourteen trained voices and both blend endpoints matched their
+original float32 PCM in real-model tests. Three experimental hybrids
+rendered reproducibly; split vocoder conditioning preserved durations
+on the tested English/French passages. Dynamic vs static conditioning
+matched exactly, including a 279,552-sample three-target request with
+lookahead. Initial isolated preview setup ~2.01s, first render ~1.49s,
+subsequent same-bucket renders ~0.43–0.54s on a Ryzen 7 7700 with
+two threads, four Heun steps. These are not universal latency guarantees.
+
+For local qualification (use disposable nonexistent output paths where
+required):
+
+```bash
+PYTHONPATH=. python tests/qualify_dynamic_conditioning.py --bundle "$BUNDLE" --library "$LIB"
+PYTHONPATH=. xvfb-run -a python tests/qualify_voice_studio.py --bundle "$BUNDLE" --library "$LIB"
+```
+
+The GUI test uses actual inference and records the playback boundary;
+a separate silent WAV tests the real local player. No audible naturalness
+score, mobile/GPU/Windows/macOS Studio qualification, continuous
+real-time slider synthesis, or arbitrary voice cloning. See the
+[engineering index](engineering/README.md) for detailed evidence.

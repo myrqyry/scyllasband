@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#151b20">
+  <title>Scylla Lab · Aster</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div class="eyebrow">LOCAL AUDIO EXPERIMENTS</div>
+      <div class="heading"><span class="star" aria-hidden="true">✳</span><div><h1>Scylla Lab</h1><p>Make a performance. Then hear what RVC does to it.</p></div></div>
+      <div class="statusrow"><span class="light" id="light"></span><span id="status" role="status">Connecting to local Scylla…</span></div>
+    </header>
+
+    <form id="studio" class="panel">
+      <div class="section-head"><span class="eyebrow">01 / THE LINE</span><span class="micro">Live local synthesis</span></div>
+      <label for="text">What should Scylla say?</label>
+      <textarea id="text" maxlength="500" rows="3" spellcheck="true">You know, I've been thinking about this all morning. And I think... I finally figured out what makes it special.</textarea>
+      <div class="fields">
+        <div><label for="voice">Voice</label><select id="voice" required><option value="scylla">Scylla</option></select></div>
+        <div><label for="quality">Compute budget</label><select id="quality">
+          <option value="draft">Draft · 2 Euler</option>
+          <option value="standard" selected>Standard · 4 Euler</option>
+          <option value="high">High · 8 Heun</option>
+          <option value="ultra">Ultra · 16 RK4</option>
+        </select></div>
+      </div>
+      <div class="fields">
+        <div><label for="language">Language</label><select id="language"><option value="">Voice default</option></select></div>
+        <div><label for="temperature">Noise temperature</label><input id="temperature" type="number" min="0" max="2" step="0.05" placeholder="Use quality preset"></div>
+      </div>
+      <p class="hint">Higher compute uses more model evaluations. Better sound is not guaranteed. Leave temperature blank to use the preset value.</p>
+
+      <div class="section-head delivery-head"><span class="eyebrow">02 / DELIVERY</span><label class="toggle"><input id="expanded" type="checkbox"><span>Explore full 0–4 range</span></label></div>
+      <div id="presets" class="presets" aria-label="Delivery starting points">
+        <button type="button" data-preset="neutral" class="chip active">Neutral</button>
+        <button type="button" data-preset="warm" class="chip">Warm</button>
+        <button type="button" data-preset="intense" class="chip">Intense</button>
+        <button type="button" data-preset="gentle" class="chip">Gentle</button>
+        <button type="button" data-preset="wistful" class="chip">Wistful</button>
+      </div>
+      <p class="hint">Gallery references · exact published delivery settings (same voice does not guarantee the named emotion)</p>
+      <div class="presets" aria-label="Published gallery delivery vectors">
+        <button type="button" data-reference="neutral" class="chip">Neutral</button>
+        <button type="button" data-reference="calm" class="chip">Calm</button>
+        <button type="button" data-reference="assertive" class="chip">Assertive</button>
+        <button type="button" data-reference="joyful" class="chip">Joyful</button>
+        <button type="button" data-reference="angry" class="chip">Angry</button>
+        <button type="button" data-reference="sad" class="chip">Sad</button>
+      </div>
+      <button id="gallerySettings" type="button" class="subtle">Use gallery compute settings · 4 Euler · seed 2027</button>
+      <div class="axes">
+        <div class="axis"><div class="axis-head"><label for="energy">Energy</label><label class="auto-axis" for="energy-auto"><input id="energy-auto" type="checkbox"> Auto</label><output for="energy" id="energy-value">2.0</output></div><input type="range" id="energy" min="1.4" max="2.3" step="0.1" value="2"><div class="ends"><span>restrained</span><span>projected</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="tension">Tension</label><label class="auto-axis" for="tension-auto"><input id="tension-auto" type="checkbox"> Auto</label><output for="tension" id="tension-value">2.0</output></div><input type="range" id="tension" min="1" max="2.4" step="0.1" value="2"><div class="ends"><span>loose</span><span>tight</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="valence">Valence</label><label class="auto-axis" for="valence-auto"><input id="valence-auto" type="checkbox"> Auto</label><output for="valence" id="valence-value">2.0</output></div><input type="range" id="valence" min="1.4" max="2.2" step="0.1" value="2"><div class="ends"><span>somber</span><span>bright</span></div></div>
+        <div class="axis"><div class="axis-head"><label for="assertiveness">Assertiveness</label><label class="auto-axis" for="assertiveness-auto"><input id="assertiveness-auto" type="checkbox"> Auto</label><output for="assertiveness" id="assertiveness-value">2.0</output></div><input type="range" id="assertiveness" min="1.8" max="2.4" step="0.1" value="2"><div class="ends"><span>hesitant</span><span>forceful</span></div></div>
+      </div>
+      <p class="hint" id="deliveryHint">Conservative trained ranges. Opt into the full scale to experiment outside them.</p>
+      <details class="advanced"><summary>Fine controls <span>speed · sampler · steps · seed</span></summary>
+        <div class="fields">
+          <div><label for="speed">Speed</label><input id="speed" type="number" min="0.5" max="2" step="0.05" value="1"></div>
+          <div><label for="seed">Seed (optional)</label><input id="seed" type="number" min="0" max="4294967295" step="1" placeholder="random"></div>
+          <div><label for="sampler">Solver override</label><select id="sampler"><option value="">Use preset</option><option value="euler">Euler</option><option value="heun">Heun</option><option value="midpoint">Midpoint</option><option value="rk4">RK4</option></select></div>
+          <div><label for="steps">Step override</label><input id="steps" type="number" min="1" max="64" step="1" placeholder="Use preset"></div>
+        </div>
+      </details>
+      <button id="generate" type="submit" class="primary">✳ Generate speech</button>
+      <p class="hint" id="actionStatus" role="status" aria-live="polite">Your PC performs the inference. This page doesn't send speech text to an external AI service.</p>
+    </form>
+
+    <section class="panel" aria-label="Blind quality comparison">
+      <div class="section-head"><span class="eyebrow">03 / A-B LISTENING TEST</span><span class="micro">Same line · same seed · same noise</span></div>
+      <p class="hint">Compare the compute preset above against another. Your exact voice, text, delivery, and speed are preserved. Fine solver/step overrides are deliberately ignored, and both takes use identical noise temperature (1.0 unless specified above). The takes are randomized and their identities hidden until you choose.</p>
+      <div class="fields">
+        <div><label for="compareQuality">Compare against</label><select id="compareQuality">
+          <option value="standard">Standard · 4 Euler</option>
+          <option value="draft">Draft · 2 Euler</option>
+          <option value="high" selected>High · 8 Heun</option>
+          <option value="ultra">Ultra · 16 RK4</option>
+        </select></div>
+        <div class="compare-action"><button type="button" id="compare" class="primary">⇄ Generate blind pair</button></div>
+      </div>
+      <div class="fields">
+        <div><label for="compareDelivery">Compare current delivery against gallery</label>
+          <select id="compareDelivery">
+            <option value="calm">Calm</option><option value="assertive">Assertive</option>
+            <option value="joyful">Joyful</option><option value="angry">Angry</option>
+            <option value="sad">Sad</option><option value="neutral">Neutral</option>
+          </select>
+        </div>
+        <div class="compare-action"><button type="button" id="compareDeliveryButton" class="primary">⇄ Compare delivery</button></div>
+      </div>
+      <p class="hint">Delivery A/B keeps text, voice, language, seed, noise, speed and compute identical. Revealing identifies which is which; after the vote you can send either raw take through Voxa.</p>
+      <div id="comparison" class="comparison" aria-live="polite"></div>
+    </section>
+
+    <section class="panel results" aria-label="Generated recordings">
+      <div class="section-head"><span class="eyebrow">04 / RECORDINGS & RVC</span><button type="button" id="clear" class="subtle">Clear session</button></div>
+      <div class="rvc-controls">
+        <div class="row-label"><span>Voxa RVC</span><small id="rvcStatus">Checking converter…</small></div>
+        <div class="fields">
+          <div><label for="rvcModel">Voice conversion model</label><select id="rvcModel" disabled><option value="">Connecting…</option></select></div>
+          <div><label for="transpose">Register <output id="transpose-value">+0 st</output></label><input id="transpose" type="range" min="-12" max="12" step="1" value="0"></div>
+          <div><label for="indexRatio">Index blend (0–1)</label><input id="indexRatio" type="number" min="0" max="1" step="0.05" value="0"></div>
+          <div><label for="protect">Consonant protection (0–0.5)</label><input id="protect" type="number" min="0" max="0.5" step="0.01" value="0.33"></div>
+        </div>
+        <p class="hint">RVC converts the <strong>same raw clip</strong>, so phrasing, seed, and delivery stay identical for A/B listening.</p>
+      </div>
+      <div id="clips" class="clips"><div class="empty">Your generated clips will appear here. Tap Generate to begin ✦</div></div>
+    </section>
+    <footer>Scylla's Band v2 · local inference · private tailnet · audio experiments, not quality claims</footer>
+  </main>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

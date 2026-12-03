@@ -47,6 +47,45 @@ def frames_to_durations(values: Sequence[float], phones: Sequence[str], *, scale
     return durations
 
 
+_PUNCTUATION_PAUSE_MS = {
+    '<pause_comma>': 110, '<pause_semicolon>': 150, '<pause_colon>': 150,
+    '<pause_dash>': 130, '<end_stmt>': 260, '<end_question>': 300,
+    '<end_exclaim>': 280, '<ellipsis>': 380,
+}
+
+
+def enforce_punctuation_pause_floor(phones: Sequence[str], durations: Sequence[int], *,
+                                     pause_ms: float = 0, speed: float = 1.0,
+                                     sample_rate: int = 24000, samples_per_frame: int = 512) -> list[int]:
+    """Optionally lengthen only predicted punctuation <sil> frames.
+
+    Called before acoustic synthesis: the model generates the silence itself,
+    and the same integer durations drive the true viseme alignment. Default
+    zero preserves the original training-calibrated timings for other clients.
+    """
+    if len(phones) != len(durations):
+        raise ValueError('Phone/duration mismatch')
+    if not (math.isfinite(pause_ms) and 0 <= pause_ms <= 500 and
+            math.isfinite(speed) and speed > 0 and sample_rate > 0 and samples_per_frame > 0):
+        raise ValueError('Invalid punctuation pause settings')
+    result = list(durations)
+    if pause_ms == 0:
+        return result
+    for i, phone in enumerate(phones):
+        if phone != SILENCE:
+            continue
+        j = i - 1
+        requested = 0
+        while j >= 0 and phones[j] in PUNCTUATION_PHONES:
+            requested = max(requested, _PUNCTUATION_PAUSE_MS[phones[j]])
+            j -= 1
+        if requested:
+            frames = round((requested * pause_ms / 260) * sample_rate /
+                           (1000 * samples_per_frame * speed))
+            result[i] = max(result[i], frames)
+    return result
+
+
 def modifier_bits(token_to_id: Mapping[str, int]) -> dict[str, int]:
     tokens = [t for t, _ in sorted(token_to_id.items(), key=lambda kv: kv[1]) if is_non_acoustic_phone_modifier(t)]
     return {token: 1 << bit for bit, token in enumerate(tokens)}

@@ -50,9 +50,14 @@ def validate_bundle_layout(bundle_dir: str | Path) -> dict[str, Any]:
     if not buckets:
         raise BundleError("Bundle declares no latent-frame buckets")
     expected = dict(COMPONENT_INPUTS)
+    flow_inputs = tuple(name for name in VECTOR_INPUTS if name != "time")
     for bucket in buckets:
         expected[str(bucket["vector_estimator"])] = VECTOR_INPUTS
         expected[str(bucket["vocoder"])] = VOCODER_INPUTS
+        if bucket.get("vector_flow"):
+            expected[str(bucket["vector_flow"])] = flow_inputs
+    for bucket in controls.get("g2p_buckets") or []:
+        expected[str(bucket["component"])] = COMPONENT_INPUTS["g2p"]
     backends = sorted({fmt for spec in components.values() for fmt in (spec.get("artifacts") or {}) if fmt in BACKEND_FORMATS})
     if not backends:
         raise BundleError(f"Bundle components declare no {', '.join(BACKEND_FORMATS)} artifacts")

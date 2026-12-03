@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <vector>
+#include <limits>
 
 NSErrorDomain const ScyllasBandErrorDomain = @"org.scyllasband.ScyllasBandKit";
 
@@ -153,8 +155,15 @@ NSString *format_value(float value) {
     copy.delivery = self.delivery;
     copy.seed = self.seed;
     copy.steps = self.steps;
+    copy.quality = self.quality;
+    copy.expandedDeliveryRange = self.expandedDeliveryRange;
     copy.speed = self.speed;
     copy.normalizeText = self.normalizeText;
+    copy.punctuationPauseMilliseconds = self.punctuationPauseMilliseconds;
+    copy.interChainPauseMilliseconds = self.interChainPauseMilliseconds;
+    copy.alignmentEnabled = self.alignmentEnabled;
+    copy.visemeProfiles = self.visemeProfiles;
+    copy.groupSpeak = self.groupSpeak;
     return copy;
 }
 
@@ -162,18 +171,19 @@ NSString *format_value(float value) {
 
 @interface SBScyllasBandAudioChunk ()
 - (instancetype)initWithSamples:(const float *)samples count:(NSInteger)count sampleRate:(NSInteger)sampleRate
-                          index:(NSInteger)index chunks:(NSInteger)chunks;
+                          index:(NSInteger)index chunks:(NSInteger)chunks metadata:(nullable NSString *)metadata;
 @end
 
 @implementation SBScyllasBandAudioChunk
 - (instancetype)initWithSamples:(const float *)samples count:(NSInteger)count sampleRate:(NSInteger)sampleRate
-                          index:(NSInteger)index chunks:(NSInteger)chunks {
+                          index:(NSInteger)index chunks:(NSInteger)chunks metadata:(nullable NSString *)metadata {
     if ((self = [super init])) {
         _pcmFloat32Data = [NSData dataWithBytes:samples length:(NSUInteger)count * sizeof(float)];
         _sampleCount = count;
         _sampleRate = sampleRate;
         _chunkIndex = index;
         _chunkCount = chunks;
+        _metadataJSON = metadata.copy;
     }
     return self;
 }
@@ -184,6 +194,7 @@ namespace {
 struct StreamContext {
     __unsafe_unretained SBScyllasBandChunkStartedBlock chunkStarted;
     __unsafe_unretained SBScyllasBandAudioChunkBlock audioChunk;
+    bool detailed;
 };
 
 int32_t forward_event(const ScyllasBandEvent *event, void *user_data) {
@@ -200,7 +211,9 @@ int32_t forward_event(const ScyllasBandEvent *event, void *user_data) {
                                                                                         count:(NSInteger)event->sample_count
                                                                                    sampleRate:event->sample_rate
                                                                                         index:event->chunk_index
-                                                                                       chunks:event->chunk_count];
+                                                                                       chunks:event->chunk_count
+                                                                                     metadata:context->detailed && event->metadata_json
+                                                                                         ? [NSString stringWithUTF8String:event->metadata_json] : nil];
             return context->audioChunk(chunk) ? 0 : 1;
         }
     }
@@ -208,6 +221,14 @@ int32_t forward_event(const ScyllasBandEvent *event, void *user_data) {
 }
 
 }  // namespace
+
+@interface SBScyllasBand ()
+- (BOOL)synthesizeRows:(nullable NSArray<SBScyllasBandRequest *> *)rows
+               request:(SBScyllasBandRequest *)request
+          chunkStarted:(nullable SBScyllasBandChunkStartedBlock)chunkStarted
+            audioChunk:(SBScyllasBandAudioChunkBlock)audioChunk
+                 error:(NSError **)error;
+@end
 
 @implementation SBScyllasBand {
     ScyllasBandRuntime *_runtime;
@@ -264,28 +285,86 @@ int32_t forward_event(const ScyllasBandEvent *event, void *user_data) {
              chunkStarted:(nullable SBScyllasBandChunkStartedBlock)chunkStarted
                audioChunk:(SBScyllasBandAudioChunkBlock)audioChunk
                     error:(NSError **)error {
-    if (request.text.length == 0 || request.voiceIdentifier.length == 0) {
-        return fail(error, SBScyllasBandErrorInvalidArgument, @"Text and voice are required.");
-    }
-    if (!(request.speed > 0) || request.steps < 0) {
-        return fail(error, SBScyllasBandErrorInvalidArgument, @"Speed must be positive and steps zero or positive.");
-    }
-    __attribute__((objc_precise_lifetime)) NSString *delivery = request.delivery.specification;   // its C string is used below
+    return [self synthesizeRows:nil request:request chunkStarted:chunkStarted audioChunk:audioChunk error:error];
+}
+
+- (BOOL)synthesizeRecords:(NSArray<SBScyllasBandRequest *> *)records
+            commonRequest:(SBScyllasBandRequest *)commonRequest
+             chunkStarted:(nullable SBScyllasBandChunkStartedBlock)chunkStarted
+               audioChunk:(SBScyllasBandAudioChunkBlock)audioChunk
+                    error:(NSError **)error {
+    if (records.count == 0 || records.count > std::numeric_limits<uint32_t>::max())
+        return fail(error, SBScyllasBandErrorInvalidArgument, @"Records are required.");
+    return [self synthesizeRows:records request:commonRequest chunkStarted:chunkStarted audioChunk:audioChunk error:error];
+}
+
+- (BOOL)synthesizeRows:(nullable NSArray<SBScyllasBandRequest *> *)rows
+               request:(SBScyllasBandRequest *)request
+          chunkStarted:(nullable SBScyllasBandChunkStartedBlock)chunkStarted
+            audioChunk:(SBScyllasBandAudioChunkBlock)audioChunk
+                 error:(NSError **)error {
+    // Snapshot the request before callbacks can mutate caller-owned controls.
+    __attribute__((objc_precise_lifetime)) SBScyllasBandRequest *snapshot = [request copy];
+    request = snapshot;
+    if (!audioChunk || (!rows && (request.text.length == 0 || (!request.groupSpeak && request.voiceIdentifier.length == 0))))
+        return fail(error, SBScyllasBandErrorInvalidArgument, @"Text, voice (unless tagged) and audio callback are required.");
+    if (!std::isfinite(request.speed) || !(request.speed > 0) || request.steps < 0 ||
+        request.steps > std::numeric_limits<int32_t>::max())
+        return fail(error, SBScyllasBandErrorInvalidArgument, @"Speed must be finite and positive; steps must fit int32.");
+    if (request.visemeProfiles > 7 || (request.visemeProfiles && !request.alignmentEnabled) ||
+        (!rows && !request.groupSpeak && request.interChainPauseMilliseconds != 0))
+        return fail(error, SBScyllasBandErrorInvalidArgument, @"Invalid animation profiles or inter-chain pause.");
+    __attribute__((objc_precise_lifetime)) NSString *delivery = request.expandedDeliveryRange
+        ? [@"range=expanded," stringByAppendingString:request.delivery.specification]
+        : request.delivery.specification;
     ScyllasBandRequest native;
     scyllasband_request_init(&native);
+    const ScyllasBandStatus presetStatus = scyllasband_request_set_quality(&native, static_cast<ScyllasBandQuality>(request.quality));
+    if (presetStatus != SCYLLASBAND_OK) return fail(error, error_code(presetStatus), last_error_or(@"Invalid quality preset."));
     native.text = request.text.UTF8String;
     native.voice_id = request.voiceIdentifier.UTF8String;
     native.language = request.language.UTF8String;
     native.delivery = delivery.UTF8String;
     native.speed = request.speed;
-    native.steps = static_cast<int32_t>(request.steps);
+    if (request.steps > 0) native.steps = static_cast<int32_t>(request.steps);
     native.normalize_text = request.normalizeText ? 1 : 0;
     if (request.seed != nil) {
         native.seed = request.seed.unsignedLongLongValue;
         native.has_seed = 1;
     }
-    StreamContext context{chunkStarted, audioChunk};
-    const ScyllasBandStatus status = scyllasband_synthesize_stream(_runtime, &native, forward_event, &context);
+    ScyllasBandTimingV3 timing;
+    scyllasband_timing_v3_init(&timing);
+    timing.base.base.punctuation_pause_ms = request.punctuationPauseMilliseconds;
+    timing.base.alignment = request.alignmentEnabled ? 1 : 0;
+    timing.profiles = static_cast<uint32_t>(request.visemeProfiles);
+    const bool detailed = rows != nil || request.groupSpeak || request.alignmentEnabled || request.punctuationPauseMilliseconds != 0;
+    StreamContext context{chunkStarted, audioChunk, detailed};
+    ScyllasBandStatus status;
+    if (rows) {
+        struct OwnedRow { std::string text, voice, language, delivery; };
+        std::vector<OwnedRow> owned;
+        owned.reserve(rows.count);
+        for (SBScyllasBandRequest *record in rows) {
+            if (![record isKindOfClass:SBScyllasBandRequest.class] || record.voiceIdentifier.length == 0)
+                return fail(error, SBScyllasBandErrorInvalidArgument, @"Each record needs a voice.");
+            NSString *spec = record.expandedDeliveryRange
+                ? [@"range=expanded," stringByAppendingString:record.delivery.specification]
+                : record.delivery.specification;
+            owned.push_back({record.text.UTF8String ?: "", record.voiceIdentifier.UTF8String ?: "",
+                record.language.UTF8String ?: "", spec.UTF8String ?: ""});
+        }
+        std::vector<ScyllasBandRecord> records;
+        records.reserve(owned.size());
+        for (const auto& row : owned)
+            records.push_back({row.text.c_str(), row.voice.c_str(), row.language.c_str(), row.delivery.c_str()});
+        status = scyllasband_synthesize_records_stream(_runtime, records.data(), static_cast<uint32_t>(records.size()),
+            &native, &timing.base.base, request.interChainPauseMilliseconds, forward_event, &context);
+    } else if (request.groupSpeak) {
+        status = scyllasband_synthesize_group_stream(_runtime, &native, &timing.base.base,
+            request.interChainPauseMilliseconds, forward_event, &context);
+    } else {
+        status = scyllasband_synthesize_stream_with_timing(_runtime, &native, &timing.base.base, forward_event, &context);
+    }
     if (status == SCYLLASBAND_OK) return YES;
     return fail(error, error_code(status), status == SCYLLASBAND_ERROR_CANCELLED ? @"Synthesis was cancelled." : last_error_or(@"Synthesis failed."));
 }

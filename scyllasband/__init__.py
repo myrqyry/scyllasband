@@ -27,6 +27,8 @@ _EXPORTS = {
     "SUPPORTED_BACKENDS": "runtime",
     "SUPPORTED_SAMPLERS": "runtime",
     "ScyllasBandRuntime": "runtime",
+    "NativeScyllasBandRuntime": "native",
+    "NativeCancelled": "native",
     "SynthesisRequest": "runtime",
     "SynthesisResult": "runtime",
     "VoiceSpec": "runtime",

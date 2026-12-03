@@ -51,6 +51,11 @@ object GroupSpeakPresetParser {
             val axis = pair[0].trim()
             val raw = pair[1].trim()
             require(seen.add(axis)) { "Delivery axis '$axis' is repeated" }
+            if (axis == "range") {
+                require(raw == "expanded" || raw == "standard") { "Delivery range must be expanded or standard" }
+                delivery = delivery.copy(expandedRange = raw == "expanded")
+                continue
+            }
             require(raw != "auto") { "'auto' delivery is not supported by this editor ('$axis')" }
             require(axis != "whisper") { "Whisper is not supported; remove whisper from the delivery" }
             val value = raw.toFloatOrNull()

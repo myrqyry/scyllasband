@@ -91,3 +91,43 @@ Neural Engine run there, the rest on the CPU).
 
 See the [iOS sample](../../examples/ios/README.md) for a complete SwiftUI app
 with streaming playback, cancellation, and runtime settings.
+
+## Detailed request metadata and dialogue
+
+The existing SBScyllasBandRequest has opt-in
+`punctuationPauseMilliseconds`, `interChainPauseMilliseconds`,
+`alignmentEnabled`, `visemeProfiles`, and `groupSpeak` properties.
+All default to zero/false. Request copies preserve the settings.
+For structured dialogue call
+`synthesizeRecords:commonRequest:chunkStarted:audioChunk:error:`.
+Each record is an SBScyllasBandRequest supplying only text, voice,
+language and delivery (including expanded range); the common request
+supplies the global synthesis/timing settings.
+
+```objc
+SBScyllasBandRequest *request = [[SBScyllasBandRequest alloc]
+    initWithText:@"[scylla:en_us] Hello. [ink:fr] Bonjour."
+    voiceIdentifier:@"scylla"];
+request.groupSpeak = YES;
+request.punctuationPauseMilliseconds = 260;
+request.interChainPauseMilliseconds = 100.1;
+request.alignmentEnabled = YES;
+request.visemeProfiles = SBScyllasBandVisemeProfileOVR |
+    SBScyllasBandVisemeProfileARKit | SBScyllasBandVisemeProfileLive2D;
+[runtime synthesizeRequest:request chunkStarted:nil
+    audioChunk:^BOOL(SBScyllasBandAudioChunk *chunk) {
+        // chunk.metadataJSON owns the native metadata for chunk.pcmFloat32Data.
+        // Schedule both using the same audio sample clock.
+        return YES;
+    } error:&error];
+```
+
+Detailed chunks own their JSON string and PCM. The legacy path still
+returns PCM without attaching JSON. The native profile schema and
+heuristic limitations are described in ../README.md. Callbacks remain
+synchronous; do not recursively synthesize from a callback.
+The source-level qualification program is
+qualification/AlignedDialogueProbe.mm, intended for compilation/linking
+against ScyllasBandKit on an Apple host with a real Core ML/Core AI
+bundle. This wrapper change has not yet been compiled or executed
+against Apple's SDK: the current qualification host is Linux.

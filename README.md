@@ -1,8 +1,10 @@
 # Scylla's Band
 
-Scylla's Band is a local text-to-speech runtime for fourteen managed voices. It predicts phone durations, generates continuous acoustic latents with rectified flow, and decodes speech at 24 kHz through an acoustic adapter and Vocos.
+Scylla's Band is a local text-to-speech runtime. The pinned October 20 v2 release provides fourteen trained voices; the earlier October 6 bundle provides ten. It predicts phone durations, generates continuous acoustic latents with rectified flow, and decodes speech at 24 kHz through an acoustic adapter and Vocos.
 
-Delivery is controlled with **energy, tension, valence and assertiveness**, each from **0 to 4** with **2 as neutral**.
+Delivery is controlled with **energy, tension, valence and assertiveness** on a **0–4** scale with **2 as neutral**. The default runtime clamps to the supported delivery ranges; full-range requests are experimental and opt-in.
+
+> **v2 hardening and voice-design branch.** This branch extends the upstream v2 runtime, not the newer v3/v4 model contracts. See the [integration and qualification guide](docs/integration.md), [Voice Studio guide](docs/voice-studio.md), and [branch change summary](CHANGELOG.md). The upstream gallery and model benchmarks describe the official release, not new listening results for this branch.
 
 ## Samples and community
 
@@ -14,17 +16,20 @@ Delivery is controlled with **energy, tension, valence and assertiveness**, each
 
 - Fourteen voices in seven locales: American and British English, Spanish, Italian, French, German and Vietnamese.
 - Delivery controls for energy, tension, valence and assertiveness on 0–4 scales, combinable into calm, assertive, joyful, angry or sad delivery.
-- Runs locally on CPU. The default LiteRT bundle synthesizes more than 30× faster than real time on an 8-thread desktop CPU.
+- Runs locally on CPU, with upstream accelerator support on supported platforms. Performance depends on bundle, device and solver budget; see the upstream and branch measurements below.
 - LiteRT, Core ML, Core AI and ONNX Runtime bundles with INT8 weights; every latent-length bucket shares one set of weights. On Apple devices, Core ML and Core AI run on the GPU or the Neural Engine.
 - Long text is spoken in passages of up to about nine seconds, each with the surrounding text as context and continuing from the sound of the one before, and can be streamed as it is generated.
 - Multi-voice, multilingual dialogue with inline `[voice:language:delivery]` tags.
 - A C++ runtime with a C API (`libscyllasband`) for the same bundles.
 - 24 kHz mono output.
+- Opt-in native Python runtime, cooperative cancellation, punctuation timing, sample-indexed alignment and VRM/OVR/ARKit/Live2D mouth-pose tracks.
+- Optional private packed-weight cache, selective graph preparation, bounded flow/vocoder overlap, doctor and benchmark commands.
+- Loopback-only authenticated speech API and experimental local Voice Studio: design new speaker mixtures, audition with reusable graph sessions, and export static bundles.
 
 ## Quick start
 
 ```bash
-git clone https://github.com/lowkeytea/scyllasband
+git clone --branch v2-hardening https://github.com/myrqyry/scyllasband.git
 cd scyllasband
 
 python3 -m scyllasband download
@@ -44,7 +49,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e .                   # ".[onnx]", ".[coreml]" or ".[coreai]" for the other backends
 ```
 
-The model is downloaded from [`spybyscript/scyllasband`](https://huggingface.co/spybyscript/scyllasband), pinned to the tag `v2-20261020-apple` (release v2-20261020 with its Core ML and Core AI bundles), into `scyllasband/models/<bundle>` (`litert`, `coreai`, `coreml` or `onnx`). Voice conditioning is embedded in the graphs; no separate voice files are needed.
+The model is downloaded from [`spybyscript/scyllasband`](https://huggingface.co/spybyscript/scyllasband), pinned to the tag `v2-20261020-apple` (release v2-20261020 with its Core ML and Core AI bundles), into `scyllasband/models/<bundle>` (`litert`, `coreai`, `coreml` or `onnx`). Voice conditioning is embedded in the ordinary release graphs; no separate voice files are needed. Use an explicit separate models directory when testing a different bundle. The experimental Voice Studio requires the exact 14-voice LiteRT export, not the older ten-voice bundle or a v3/v4 model.
 
 ## Delivery controls
 
@@ -112,7 +117,9 @@ python -m scyllasband plan --voice scylla "Print the sentence plan as JSON."
 | `--voice`, `--language` | `scylla`, the voice's English | Voice and locale; `en` picks the voice's own English |
 | `--delivery` | all 2 | `energy=..,tension=..,valence=..,assertiveness=..`, `neutral` or `auto` |
 | `--speed` | 1.0 | Speaking rate; 1.2 is 20% faster |
-| `--steps`, `--sampler` | 4, `euler` | Flow sampling. The flow is trained for few-step sampling, so Euler with 4 steps (four model evaluations) is the default. Heun evaluates the model twice per step: `--sampler heun --steps 8` costs four times as much and sounds slightly sharper. Fewer steps are faster still; listen when trading quality for speed |
+| `--quality` | standard | Compute presets: draft (2 Euler), standard (bundle defaults), high (8 Heun), ultra (16 RK4); not measured quality rankings |
+| `--steps`, `--sampler` | preset defaults | Explicit overrides: Euler, midpoint, Heun, RK4. More evaluations cost more compute; audition before choosing |
+| `--expand-delivery-range` | off | Experimental full 0–4 delivery range; supported ranges remain the default |
 | `--seed`, `--temperature` | random, 1.0 | Repeatable output; scale of the sampling noise |
 | `--threads` | backend default | CPU threads per graph |
 | `--backend`, `--bundle` | the installed bundle for this machine (Core ML on a Mac, LiteRT elsewhere) | Choose another installed bundle |
@@ -134,7 +141,7 @@ python -m scyllasband plan --voice scylla "Print the sentence plan as JSON."
 
 On Core ML and Core AI, `--compute-units` chooses where the graphs run: `auto` (the bundle's recommendation: the GPU), `gpu`, `cpu`, or `ane`, which runs the graphs the bundle marks as accurate on the Neural Engine there (Core AI's flow) and the rest on the CPU. iOS does not allow GPU work from background apps, so an app that keeps speaking in the background uses `ane` (Core AI) or `cpu`. The first load of a Core AI bundle specializes its graphs for the device (a few seconds on the GPU, about half a minute for the Neural Engine); the system caches that until the next OS update.
 
-Measured with the native runtime on a three-sentence passage (11.9 s of speech) with the default sampler. First run is the first launch after installing the bundle (when Core AI specializes its graphs), cold start a later launch, warm first audio a later request on a loaded runtime, and real-time speed the seconds of audio generated per second when warm. The [model card](https://huggingface.co/spybyscript/scyllasband) describes the measurements.
+**Upstream release measurements:** measured with the native runtime on a three-sentence passage (11.9 s of speech) with the default sampler. First run is the first launch after installing the bundle (when Core AI specializes its graphs), cold start a later launch, warm first audio a later request on a loaded runtime, and real-time speed the seconds of audio generated per second when warm. The upstream [model card](https://huggingface.co/spybyscript/scyllasband) describes the measurements. These figures were not requalified on those devices by this branch. For current Linux CPU measurements see [benchmark reports](docs/engineering/2026-12-02-benchmark-profiling.md).
 
 | Device | Bundle | Compute | First run | Cold start | Warm first audio | Real-time speed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -169,7 +176,9 @@ result = runtime.synthesize(SynthesisRequest(
 # result.audio (float32 numpy array), result.sample_rate, result.metadata
 ```
 
-Reuse the runtime across requests; `runtime.warmup()` creates the sessions before interactive use. `runtime.synthesize_stream(records)` yields each passage's audio as it is ready, and `runtime.plan_records(records)` returns the sentence plan the passages are cut from.
+Reuse the runtime across requests; `runtime.warmup()` creates the sessions before interactive use. `runtime.synthesize_stream(records)` yields each passage's audio as it is ready, and `runtime.plan_records(records)` returns the sentence plan the passages are cut from. To explicitly select the C ABI instead, use `NativeScyllasBandRuntime.from_bundle(bundle, library=...)` or `ScyllasBandRuntime.from_bundle(bundle, native_library=...)`. See the [native facade](libscyllasband/README.md#python-native-facade) and [integration guide](docs/integration.md).
+
+For speech interfaces where punctuation sounds rushed, `SynthesisRequest(punctuation_pause_ms=260, ...)` optionally enforces a minimum pause in the **predicted `<sil>` phoneme durations**: approximately 260 ms after a period, 300 ms after a question, 380 ms after an ellipsis, and shorter clause breaks (scaled for speaking speed). Longer model-predicted pauses remain intact. Because this happens before synthesis, the generated PCM and phoneme/viseme alignment still share one frame clock; the voice is not time-stretched and connected sentences still share acoustic context. The default is `0` to preserve native model timing for existing clients. `synthesize_stream(..., punctuation_pause_ms=260)` offers the same opt-in for streaming callers.
 
 ## Long form and dialogue
 
@@ -201,7 +210,7 @@ Language tags keep the active delivery request. A new delivery tag replaces it, 
 | Ariadne, Felix, Gwen, Kincade, Max, Poppy, Priya, Rex, Scylla, Stone, Thistle | `en_us` |
 | Ink, Orpheus, Tuesday | `en_gb` |
 
-All fourteen also support `es`, `it`, `fr`, `de`, and `vi`: 84 trained voice/locale pairs. `en` selects the voice's own English dialect. The runtime rejects unsupported voice/dialect combinations.
+In the pinned fourteen-voice release, all fourteen also support `es`, `it`, `fr`, `de`, and `vi`: 84 trained voice/locale pairs. `en` selects the voice's own English dialect. The runtime rejects unsupported voice/dialect combinations. The older ten-voice bundle omits Kincade, Poppy, Priya and Thistle. Query the selected manifest or `list-voices` rather than assuming the roster. Experimental custom voices inherit the intersection of their parents’ supported locales.
 
 ## Text handling
 
@@ -253,26 +262,26 @@ Latent-length buckets are 128, 256, 384, 512, 768 and 1024 frames (about 2.7 to 
 
 ## Validation and limitations
 
-Release checks include export parity against PyTorch, end-to-end comparison of full passages with the PyTorch reference path, comparison of the quantized bundles with full precision on real sentences (for Core ML and Core AI on each compute unit they use), and listening across all fourteen voices. Passing tests does not establish naturalness; listening decides quality.
+Upstream release checks include export parity against PyTorch, end-to-end comparison of full passages with the PyTorch reference path, comparison of the quantized bundles with full precision on real sentences (for Core ML and Core AI on each compute unit they use), and listening across all fourteen voices. Passing tests does not establish naturalness; listening decides quality.
 
 Known limitations include occasional pronunciation errors, occasional roughness on fast, wide pitch movements in some voices, and limited strong anger or sadness. No arbitrary-speaker cloning is provided.
 
-See [the model card](MODEL_CARD.md) for the model contract.
+See [the model card](MODEL_CARD.md) for the official model contract. Branch-specific verification includes 23 native CTest suites and 117 Python unittest cases (116 passed, one existing skip) at the latest implementation checkpoint; real model, physical Android, TCP service and Xvfb Studio qualification are documented in [the engineering index](docs/engineering/README.md). Apple wrapper additions are source-only until compiled against an Apple SDK. No claim of complete cross-platform qualification.
 
 ## Repository structure
 
 ```text
 scyllasband/          Python API, CLI, first-run setup, download, bundle contract and execution
-libscyllasband/       C++ runtime with a C API, for LiteRT and ONNX Runtime
+libscyllasband/       C++ runtime with a C API, LiteRT / ONNX / Apple backends
 examples/             Android and iOS applications
 samples/              gallery script and generator, sample index
-docs/                 voice gallery (GitHub Pages)
+docs/                 voice gallery, integration guides and engineering evidence
 data/                 example texts and a dialogue script
-tests/                runtime tests (python -m pytest tests)
+tests/                Python unit tests and real-model qualification scripts
 MODEL_CARD.md         model card for the current release
 ```
 
-Training data, checkpoints and export tooling are not part of this repository.
+Training data and original model-training/export checkpoints are not part of this repository. The experimental conditioning-table conversion tools operate on a separately downloaded, fingerprinted LiteRT export. Generated models, audition WAVs and local libraries are not committed.
 
 ## License
 
@@ -287,3 +296,186 @@ Scylla's Band builds on:
 - [Vocos](https://arxiv.org/abs/2306.00814) and `charactr/vocos-mel-24khz` for the 24 kHz decoder backbone.
 - [DeepPhonemizer](https://github.com/as-ideas/DeepPhonemizer) lineage for the Scylla's Band G2P training workflow.
 - [Montreal Forced Aligner](https://montreal-forced-aligner.readthedocs.io/) for alignment-derived duration supervision in the training pipeline.
+
+## Local speech API (optional)
+
+Use the existing local Python runtime through an OpenAI-style speech
+endpoint, voice discovery, and a local WebSocket streaming protocol.
+The API-only mode excludes the Lab UI and its legacy conversion routes.
+
+Install server dependencies in your chosen environment:
+
+```bash
+pip install '.[server]'
+```
+
+Set a dedicated random local bearer token (at least 32 ASCII
+non-whitespace characters), then run the API-only app. For example,
+generate it in your shell without printing it:
+
+```bash
+export SCYLLASBAND_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python -m uvicorn scyllasband.playground_server:create_api_app --factory \
+  --host 127.0.0.1 --port 4340 --no-proxy-headers \
+  --ws-max-size 8192 --ws-max-queue 4 --limit-concurrency 16
+```
+
+Use the same token in the calling client; it is not an OpenAI API key.
+The example port is an operator choice; use an available local port.
+No new model is downloaded by the service; it uses the existing
+`scyllasband/models/litert` bundle. Do not expose this server on the
+public internet, unrestricted LAN, or through an untrusted proxy.
+
+```bash
+curl --fail-with-body http://127.0.0.1:4340/v1/audio/voices \
+  -H "Authorization: Bearer $SCYLLASBAND_API_TOKEN"
+
+curl --fail-with-body http://127.0.0.1:4340/v1/audio/speech \
+  -H "Authorization: Bearer $SCYLLASBAND_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"scyllasband","voice":"scylla","input":"Hello world.","response_format":"wav","seed":5}' \
+  --output speech.wav
+```
+
+Compatible subset: `model` = scyllasband, actual bundle `voice`,
+`input` up to 500 characters, `speed` 0.5–2, `response_format`
+wav (default) or pcm (24 kHz mono signed 16-bit little-endian).
+Optional local language, seed, punctuation_pause_ms. Unsupported options
+or cloud model IDs are rejected; HTTP results are buffered.
+GET /v1/models and GET /v1/audio/voices provide discovery.
+
+For WebSocket clients connect to
+`ws://127.0.0.1:4340/v1/audio/speech/stream` with the bearer header.
+Send JSON messages in this order:
+
+```json
+{"type":"start","model":"scyllasband","voice":"scylla","seed":5}
+{"type":"append","text":"Hello "}
+{"type":"append","text":"world."}
+{"type":"commit"}
+```
+
+Fragments are buffered until commit for contextual planning. Each
+`audio` JSON event specifies absolute sample_start/sample_end, rate,
+encoding and VRM vowel intervals (or null if unavailable), followed by
+one binary PCM16 frame; `done` reports sample_count. Send
+`{"type":"cancel"}` to stop before commit or between generated targets.
+Already-started audio can arrive before the cancellation acknowledgement.
+One request per socket. This is a local protocol, not OpenAI Realtime.
+The Python graph path cannot interrupt an in-flight model call.
+On the default Python backend, native word alignment and extra OVR/ARKit/Live2D tracks are unavailable. The optional native service backend below supports them.
+
+The API is disabled without a valid token and rejects browser-origin
+and non-loopback requests. Limits: 8 admitted requests, one active
+synthesis, 8 KiB request/frame, 45 seconds audio. Existing Scylla Lab
+routes retain their previous policy; use the API-only factory above
+when you want a strictly bearer-gated service. See
+[qualification and limitations](docs/engineering/2026-12-02-local-speech-api.md).
+To reproduce, install `.[server,server-test]` and run
+`python tests/qualify_speech_api.py` from the repository root with the
+package installed and model bundle present.
+
+### Opt-in native service runtime
+
+For the API-only app, set `SCYLLASBAND_NATIVE_LIBRARY` to the absolute
+path of a trusted built native library (see
+[Python native facade](libscyllasband/README.md#python-native-facade)).
+Optional `SCYLLASBAND_NATIVE_CACHE_DIR` enables the qualified private
+packed-weight cache, and `SCYLLASBAND_NATIVE_PIPELINE=1` enables native
+one-target lookahead. Unavailable libraries/options fail rather than
+switching to the Python engine. The default remains Python; the
+existing Lab UI and runtime selection are unchanged.
+
+With native selected, WebSocket audio JSON additionally contains
+sample-indexed phone/word alignment. Include
+`"viseme_profiles":["ovr","arkit","live2d"]` in the start object
+to request extra tracks. Python-only deployments reject that field
+when nonempty; VRM remains available on both. Cancellation requests
+are forwarded to the native runtime for in-flight cooperative
+cancellation on supported graph backends. The earlier HTTP/disconnect,
+input-commit, format and playback-clock limitations still apply.
+Run the real TCP qualification with the same environment variable
+set to test the native service.
+
+## Local doctor and benchmark
+
+Use the interpreter that already has your dependencies installed.
+These commands do not bootstrap, install, or download packages/models.
+
+```bash
+python -m scyllasband doctor --bundle scyllasband/models/litert
+python -m scyllasband benchmark --bundle scyllasband/models/litert \
+    --threads 2 --steps 4 --sampler heun --seed 5 --profile --repeats 5
+```
+
+Pass `--native-library /absolute/path/to/libscyllasband_native.so`
+to inspect or benchmark a trusted native build, optionally
+`--cache-dir /private/cache` and `--pipeline` for supported native
+backends. A current library with graph profiling exports is required
+for these diagnostic commands. Native CPU LiteRT also supports
+`--prepare-graphs` with comma-separated manifest component names to
+measure explicit session preparation separately from first audio. A failed doctor exits 2 with JSON
+errors. Doctor checks the bundle layout and installed dependency/ABI
+metadata; benchmark actually runs inference.
+
+Benchmark reports runtime construction, plan and first-audio latency,
+first request separately from warm requests, real-time factor, audio
+sample counts, PCM hashes and optional graph timings. `--repeats`
+counts warm requests (1–30). `--warmup` inserts an extra short warmup
+after the first measured request. `--text` sets the passage. Redirect
+stdout to a JSON file to preserve a report. First request does not
+mean cold OS filesystem pages; native/Python RNGs differ, so compare
+PCM hashes within the same implementation. Graph call durations
+include backend handling and may overlap with native pipeline enabled.
+
+See [the measured baseline](docs/engineering/2026-12-02-benchmark-profiling.md).
+
+## Offline Voice Studio
+
+Design experimental speaker identities interactively from the qualified
+14-voice v2-20261020 LiteRT source. Choose two trained voices and a
+blend ratio, audition the result against both parents, sweep five
+ratios, save compact JSON recipes, and export a separate bundle.
+No live model replacement, waveform mixing, server or network.
+
+```bash
+python -m scyllasband.voice_studio --bundle PATH_TO_14_VOICE_LITERT \
+  --library PATH_TO_NATIVE_LIBRARY gui
+```
+
+Requires an existing Tk-capable Python environment, NumPy/LiteRT and
+the qualified native shared library. Linux CPU tested. The GUI creates one private preview-only model lazily and reuses its compiled sessions. It writes actual WAVs and offers both direct playback and an offline browser gallery. Save the gallery before closing the designer if you
+want to retain it. Recipe/export destinations must be new. Headless
+`audition` (static temporary export) and `export` subcommands are available. See the [complete Voice Studio guide](docs/voice-studio.md) and
+[Voice Studio workflow and qualification](docs/engineering/2026-12-02-voice-studio.md).
+
+Voice Studio also supports **Independent ratios**: identity (direct
+speaker embeddings and locale identity), prosody (reference baseline,
+delta, mask and confidence), and vocoder conditioning. Use the linked
+slider for the original behavior, or sweep a single conditioning group
+while the others stay fixed. Existing recipe files still work; advanced
+recipes save schema 2. These are experimental model-level controls,
+not calibrated pitch/formant adjustments. See
+[the graph audit and real-model qualification](docs/engineering/2026-12-02-independent-conditioning.md).
+
+Voice Studio now uses a **reusable native preview runtime**: the first
+audition prepares a private preview-only graph export, and later
+comparisons/sweeps pass new identity, prosody and vocoder conditioning
+as float inputs instead of rebuilding the model. This requires a
+current native library with the experimental dynamic synthesis export.
+Compiled models remain resident until the designer closes, and
+unseen buckets may still require setup. Static model export remains
+unchanged and does not require the preview contract. See
+[dynamic conditioning qualification](docs/engineering/2026-12-02-dynamic-conditioning.md).
+
+Voice Studio includes direct local WAV playback and optional
+**Preview after slider changes**. With the option enabled, a short
+debounce and latest-only scheduling avoid playing stale intermediate
+ratios. Stop suppresses stale output and stops the local player; an
+in-progress native render may finish silently. Repeated auditions
+reuse exact recordings in a bounded session-local cache (48 clips,
+16 MiB); changing a ratio only needs to synthesize the new candidate
+if the parent recordings are cached. On Linux, an existing paplay,
+pw-play or aplay executable is used; the offline gallery remains
+available if playback fails. See
+[interactive preview qualification](docs/engineering/2026-12-03-studio-interactive-preview.md).

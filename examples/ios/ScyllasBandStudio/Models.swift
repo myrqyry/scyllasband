@@ -31,6 +31,10 @@ enum DeliveryAxis: String, CaseIterable, Identifiable {
         }
     }
 
+    func activeRange(expanded: Bool) -> ClosedRange<Float> {
+        expanded ? 0...4 : supportedRange
+    }
+
     /// What lowering and raising the control does.
     var range: (low: String, high: String) {
         switch self {
@@ -52,6 +56,12 @@ struct DeliverySettings: Codable, Equatable {
     var tension: Float = 2
     var valence: Float = 2
     var assertiveness: Float = 2
+    // Optional storage keeps previously saved Codable documents compatible.
+    var expandedRange: Bool? = nil
+    var expandRange: Bool {
+        get { expandedRange ?? false }
+        set { expandedRange = newValue }
+    }
 
     var isNeutral: Bool { self == .neutral }
 
@@ -78,7 +88,7 @@ struct DeliverySettings: Codable, Equatable {
     mutating func normalize() {
         for axis in DeliveryAxis.allCases {
             let value = self[keyPath: axis.keyPath]
-            let range = axis.supportedRange
+            let range = axis.activeRange(expanded: expandRange)
             self[keyPath: axis.keyPath] = value.isFinite
                 ? (min(max(value, range.lowerBound), range.upperBound) * 10).rounded() / 10
                 : Self.neutralValue
@@ -121,15 +131,30 @@ enum DeliveryPreset: String, CaseIterable, Identifiable {
     }
 }
 
+/// Compute presets describe evaluation counts, not guaranteed audio fidelity.
+enum QualityPreset: Int, CaseIterable, Identifiable, Codable {
+    case standard = 0, draft = 1, high = 2, ultra = 3
+    var id: Int { rawValue }
+    var title: String { String(describing: self).capitalized }
+}
+
 struct SegmentSettings: Codable, Equatable {
     var voiceIdentifier: String
     var language: String
     var delivery = DeliverySettings.neutral
+    // Optional coding storage preserves old saved scripts.
+    var storedQuality: QualityPreset? = nil
+    var quality: QualityPreset {
+        get { storedQuality ?? .standard }
+        set { storedQuality = newValue }
+    }
 
     func request(text: String, seed: UInt64) -> SBScyllasBandRequest {
         let request = SBScyllasBandRequest(text: text, voiceIdentifier: voiceIdentifier)
         request.language = language
         request.delivery = delivery.native
+        request.expandedDeliveryRange = delivery.expandRange
+        request.quality = quality.rawValue
         request.seed = NSNumber(value: seed)
         return request
     }

@@ -10,6 +10,7 @@
 #include <TargetConditionals.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -145,7 +146,25 @@ public:
             std::vector<int64_t> shape = out.shape;
             float* destination = out.values.data();
             const std::size_t count = out.values.size();
+            bool row_major = shape.size() == strides.size();
+            int64_t expected_stride = 1;
+            for (std::size_t axis = shape.size(); axis-- > 0;) {
+                if (shape[axis] > 1 && strides[axis] != expected_stride) row_major = false;
+                expected_stride *= shape[axis];
+            }
             [array getBytesWithHandler:^(const void* bytes, NSInteger) {   // honour strides: GPU and Neural Engine outputs may be padded
+                if (row_major) {
+                    if (type == MLMultiArrayDataTypeFloat16) {
+                        const _Float16* source = static_cast<const _Float16*>(bytes);
+                        for (std::size_t flat = 0; flat < count; ++flat) destination[flat] = static_cast<float>(source[flat]);
+                    } else if (type == MLMultiArrayDataTypeDouble) {
+                        const double* source = static_cast<const double*>(bytes);
+                        for (std::size_t flat = 0; flat < count; ++flat) destination[flat] = static_cast<float>(source[flat]);
+                    } else if (count > 0) {
+                        std::memcpy(destination, bytes, count * sizeof(float));
+                    }
+                    return;
+                }
                 std::vector<int64_t> index(shape.size(), 0);
                 for (std::size_t flat = 0; flat < count; ++flat) {
                     int64_t offset = 0;

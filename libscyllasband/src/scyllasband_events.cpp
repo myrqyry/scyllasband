@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <set>
+#include <limits>
 #include <stdexcept>
 
 namespace scyllasband {
@@ -110,6 +111,36 @@ std::vector<int> frames_to_durations(const std::vector<float>& values, const std
             frames = std::max(1, frames);
         }
         durations.push_back(frames);
+    }
+    return durations;
+}
+
+std::vector<int> enforce_punctuation_pause_floor(const std::vector<std::string>& phones, std::vector<int> durations,
+                                                 double pause_ms, double speed, int sample_rate, int samples_per_frame) {
+    if (phones.size() != durations.size()) throw std::invalid_argument("Phone/duration mismatch");
+    if (!std::isfinite(pause_ms) || pause_ms < 0 || pause_ms > 500 || !std::isfinite(speed) ||
+        speed <= 0 || sample_rate <= 0 || samples_per_frame <= 0)
+        throw std::invalid_argument("Invalid punctuation pause settings");
+    if (pause_ms == 0) return durations;
+    static const std::map<std::string, int> nominal_ms = {
+        {"<pause_comma>",110}, {"<pause_semicolon>",150}, {"<pause_colon>",150}, {"<pause_dash>",130},
+        {"<end_stmt>",260}, {"<end_question>",300}, {"<end_exclaim>",280}, {"<ellipsis>",380}
+    };
+    for (std::size_t i = 0; i < phones.size(); ++i) {
+        if (phones[i] != kSilencePhone) continue;
+        int requested = 0;
+        for (std::size_t j = i; j > 0; --j) {
+            const auto mark = nominal_ms.find(phones[j - 1]);
+            if (mark == nominal_ms.end()) break;
+            requested = std::max(requested, mark->second);
+        }
+        if (requested) {
+            const double frames = std::nearbyint((requested * pause_ms / 260.0) * sample_rate /
+                                                 (1000.0 * samples_per_frame * speed));
+            if (!std::isfinite(frames) || frames > std::numeric_limits<int>::max())
+                throw std::invalid_argument("Punctuation pause exceeds supported frame count");
+            durations[i] = std::max(durations[i], static_cast<int>(frames));
+        }
     }
     return durations;
 }
@@ -264,10 +295,16 @@ Delivery Delivery::parse(const char* spec) {
     }
     for (const auto& [key, raw] : fields) {
         if (key == "whisper") throw std::invalid_argument("Whisper is not supported; remove whisper from the delivery");
+        if (key == "range") {
+            const std::string mode = unicode::encode(unicode::lower(unicode::decode(raw)));
+            if (mode == "expanded" || mode == "wide" || mode == "full") out.expanded_range = true;
+            else if (mode == "standard" || mode == "safe" || mode == "clamped") out.expanded_range = false;
+            else throw std::invalid_argument("Delivery range must be 'standard' or 'expanded'");
+        }
     }
     for (const auto& [key, raw] : fields) {
         auto axis = std::find_if(std::begin(kDeliveryAxes), std::end(kDeliveryAxes), [&](const char* name) { return key == name; });
-        if (axis == std::end(kDeliveryAxes)) throw std::invalid_argument("Delivery accepts only energy, tension, valence, assertiveness");
+        if (axis == std::end(kDeliveryAxes) && key != "range") throw std::invalid_argument("Delivery accepts only energy, tension, valence, assertiveness, range");
     }
     auto field = [&](const std::string& key) -> const std::string* {
         for (const auto& item : fields) {
@@ -286,7 +323,7 @@ Delivery Delivery::parse(const char* spec) {
         double number = 0.0;
         if (!python_float(*raw, number)) throw std::invalid_argument("Delivery " + key + " must be a number in [0, 4] or auto");
         if (!std::isfinite(number) || number < 0.0 || number > 4.0) throw std::invalid_argument("Delivery " + key + " must be finite and within [0, 4]");
-        out.axes[index] = std::min(std::max(number, kDeliveryRanges[index][0]), kDeliveryRanges[index][1]);
+        out.axes[index] = out.expanded_range ? number : std::min(std::max(number, kDeliveryRanges[index][0]), kDeliveryRanges[index][1]);
     }
     return out;
 }
@@ -312,7 +349,7 @@ Json Delivery::to_json() const {
 }
 
 std::string Delivery::spec() const {
-    std::string out;
+    std::string out = expanded_range ? "range=expanded," : "";
     for (std::size_t i = 0; i < 4; ++i) out += (i ? "," : "") + std::string(kDeliveryAxes[i]) + "=" + (axes[i] ? format_float(*axes[i]) : "auto");
     return out;
 }

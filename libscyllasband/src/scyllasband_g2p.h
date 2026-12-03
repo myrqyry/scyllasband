@@ -4,15 +4,14 @@
 #pragma once
 
 #include "scyllasband_json.h"
+#include "scyllasband_cache.h"
 #include "scyllasband_text.h"
 
 #include <cstdint>
 #include <functional>
-#include <list>
 #include <map>
 #include <mutex>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace scyllasband {
@@ -68,10 +67,10 @@ private:
     int64_t text_pad_ = 0, phoneme_pad_ = 0, phoneme_end_ = 0;
 
     std::mutex mutex_;
-    std::list<std::pair<std::string, Phonemized>> cache_;  // most recent first
-    std::list<std::pair<std::string, std::vector<std::string>>> word_cache_;
+    BoundedCache<Phonemized> cache_{256};
+    BoundedCache<std::vector<std::string>> word_cache_{256, false}; // preserve reference FIFO eviction
     // Segments are predicted independently, so a text that joins already spoken sentences reuses their predictions.
-    std::list<std::pair<std::string, Prediction>> segment_cache_;
+    BoundedCache<Prediction> segment_cache_{256};
 };
 
 }  // namespace scyllasband
