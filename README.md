@@ -391,3 +391,34 @@ enabled. They do not change native synthesis or the live voice settings.
 The new presets are heuristic audition starting points, not calibrated
 equivalents of v2 emotion controls. Streaming and the old voice studio UI
 are not yet integrated with these recipes.
+
+### Experimental v4 voice design
+
+The local voice-design extension can append new voice IDs to the exact
+v4-20261106 LiteRT model, in a separate bundle:
+
+```sh
+python -m scyllasband.voice_blend --bundle models/litert \
+    --output my-voice-bundle --blend silk:scylla:gwen:0.5
+python -m scyllasband speak --bundle my-voice-bundle --backend litert \
+    --voice silk --seed 5 --text "Hello there." -o silk.wav
+```
+
+The optional three extra weights on a pair recipe control identity, prosody
+and Vocos conditioning independently. Python `Mixture` supports two to four
+parents with normalized weights; `voice_studio.DesignBook` saves portable
+recipes, and `--recipe FILE` builds them. Deterministic discovery and
+interpolation sweeps are available through the recipe module. Recipes express
+conditioning interpolation, not acoustically calibrated identities or
+guaranteed perceptual traits. The v2 recipe format is readable, but the same
+weights on different models do not guarantee the same sound.
+
+The exporter only accepts the pinned manifest and graph hashes. It preserves
+the trained rows, appends rows across all audited signatures, and retains
+shared parent locales. The original bundle is never modified. The derived
+bundle excludes BigVGAN (its speaker selector differs from Vocos); its
+manifest uses Vocos for singing, but derived singing has not been qualified.
+The original BigVGAN remains available in the unmodified source bundle.
+This port supplies the builder and recipe/discovery core, not the interactive
+studio, in-memory preview, or preference-learning UI. v5 graphs require a
+separate qualification once the corresponding weights are available.
