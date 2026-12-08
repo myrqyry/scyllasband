@@ -229,6 +229,21 @@ class NativeRuntimeTest(unittest.TestCase):
                 runtime.set_viseme_profiles([])
         with self.assertRaises(ValueError): runtime.set_viseme_profiles(["unknown"])
 
+    def test_expression_presets_render_real_pcm_without_silent_overrides(self):
+        import numpy as np
+        from scyllasband.voice_style import STYLE_PRESETS, render_expression
+        records = [dict(text="I kept the letter for years. Somehow the words came back to me.", voice="scylla")]
+        baseline = self.runtime.render_records(records, seed=5, steps=1)
+        neutral = render_expression(self.runtime, records, STYLE_PRESETS["Neutral"], seed=5, steps=1)
+        self.assertTrue(np.array_equal(neutral.audio, baseline.audio))
+        for name in ("Soft", "Assertive", "Lower pitch", "Higher pitch"):
+            result = render_expression(self.runtime, records, STYLE_PRESETS[name], seed=5, steps=1)
+            self.assertFalse(np.array_equal(result.audio, baseline.audio))
+            self.assertTrue(np.isfinite(result.audio).all())
+            self.assertEqual(result.metadata["expression"]["native_delivery"], STYLE_PRESETS[name].delivery())
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            render_expression(self.runtime, [dict(records[0], pitch=1)], STYLE_PRESETS["Soft"], seed=5, steps=1)
+
     def test_closing_a_stream_early_cancels_it(self):
         threads = threading.active_count()
         stream = self.runtime.synthesize_stream([dict(text="One. Two. Three. Four. Five. Six.", voice="scylla")], seed=1, steps=1)

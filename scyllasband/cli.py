@@ -63,6 +63,11 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
                                   ("plan", _plan, "print the sentence plan as JSON")):
         command = sub.add_parser(name, help=help_text, allow_abbrev=False)
         _add_synthesis_args(command, group=name == "group-speak")
+        if name == "speak":
+            from .voice_style import STYLE_PRESETS
+            expression = command.add_mutually_exclusive_group()
+            expression.add_argument("--expression", choices=list(STYLE_PRESETS), help="local expressive audition preset")
+            expression.add_argument("--expression-file", type=Path, help="local schema-2 expression JSON")
         command.set_defaults(func=func)
 
     sing = sub.add_parser("sing", help="sing a melody score (JSON) into a WAV file; needs a v4 bundle", allow_abbrev=False)
@@ -188,7 +193,15 @@ def _speak(args: argparse.Namespace) -> int:
     runtime = _runtime(args)
     records = records_from_text(_read_text(args), voice=args.voice, language=args.language, delivery=args.delivery,
                                 intensity=args.intensity, pace=args.pace, pitch=args.pitch)
-    result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args))
+    expression_name = getattr(args, "expression", None)
+    expression_file = getattr(args, "expression_file", None)
+    if expression_name is not None or expression_file is not None:
+        from .voice_style import STYLE_PRESETS, load_style, render_expression
+        expression = STYLE_PRESETS[expression_name] if expression_name else load_style(expression_file)
+        result = render_expression(runtime, records, expression, normalize=not args.no_normalize_text,
+                                   progress=_progress(args), **_options(args))
+    else:
+        result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args))
     _write_outputs(args, result.audio, result.sample_rate, result.metadata)
     return 0
 

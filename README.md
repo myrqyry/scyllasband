@@ -362,3 +362,32 @@ Scylla's Band builds on:
 - [Vocos](https://arxiv.org/abs/2306.00814) and `charactr/vocos-mel-24khz` for the 24 kHz decoder backbone.
 - [DeepPhonemizer](https://github.com/as-ideas/DeepPhonemizer) lineage for the Scylla's Band G2P training workflow.
 - [Montreal Forced Aligner](https://montreal-forced-aligner.readthedocs.io/) for alignment-derived duration supervision in the training pipeline.
+
+### Local expressive auditions
+
+For the measured-control models (v3 and later), the local extension supplies
+seven reusable speech audition recipes: Neutral, Soft, Assertive, Warm,
+Bright, Lower pitch and Higher pitch.
+
+```sh
+python -m scyllasband speak --voice scylla --expression Soft \
+    --seed 5 --text "It's good to hear from you." -o soft.wav --metadata soft.json
+```
+
+Use `--expression-file` for a saved schema-2 style. Python callers can use
+`scyllasband.voice_style.VoiceStyle`, `save_style`, `load_style` and
+`render_expression` with either runtime. Omitted intensity, pace and pitch
+retain voice defaults; explicit values must be within both the portable
+[-2, 2] preset range and the bundle's advertised limits. The runtime
+validates style-specific control support. Explicit delivery overrides and
+expression presets cannot be combined. The old v2 schema-1 styles are
+rejected rather than numerically translated.
+
+Pitch uses the model's semitone control. Weight, resonance and air are
+optional local FFmpeg spectral EQ (220 Hz bass, 1200 Hz peaking, 3500 Hz
+treble respectively, ±6 dB), not learned vocal traits. They are offline
+audition effects, preserve the sample count, and require FFmpeg only when
+enabled. They do not change native synthesis or the live voice settings.
+The new presets are heuristic audition starting points, not calibrated
+equivalents of v2 emotion controls. Streaming and the old voice studio UI
+are not yet integrated with these recipes.
