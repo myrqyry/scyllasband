@@ -1235,7 +1235,7 @@ def text_data_cases() -> list[tuple[str, str]]:
 
 
 def unicode_cases() -> list[dict]:
-    samples = ["ÀÉÎÕÜ Ñ İstanbul ΣΑΣ Москва ẞ", "é Å Å ẛ̣ q̣̇ 각", "Việt Nam", "Straße ﬁne ŉ ΐ ǆǅ ı ſ µ ᾳ"]
+    samples = ["ÀÉÎÕÜ Ñ İstanbul ΣΑΣ Москва ẞ", "é Å Å ẛ̣ q̣̇ 각", "Việt Nam", "Straße ﬁne ŉ ΐ ǆǅ ı ſ µ ᾳ", "\U0001e4ec\U0001e4ed\U0001e4ee\U0001e4ef"]
     return [dict(text=text, lower=text.lower(), upper=text.upper(), nfc=unicodedata.normalize("NFC", text)) for text in samples]
 
 

@@ -11,6 +11,7 @@ import unicodedata
 from pathlib import Path
 
 MAX = 0x110000
+UNICODE_VERSION = "15.0.0"  # CPython 3.12 native frontend baseline
 
 
 def ranges(predicate):
@@ -123,6 +124,8 @@ def re_case_equivalents():
 
 
 def main() -> None:
+    if unicodedata.unidata_version != UNICODE_VERSION:
+        raise SystemExit(f"Unicode {UNICODE_VERSION} required (got {unicodedata.unidata_version}); use CPython 3.12.")
     target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "src" / "scyllasband_unicode_tables.inc"
     alnum = ranges(lambda cp: chr(cp).isalnum())
     alpha = ranges(lambda cp: chr(cp).isalpha())
