@@ -185,6 +185,50 @@ class NativeRuntimeTest(unittest.TestCase):
                 self.assertEqual(event.metadata["sample_count"], cursor)
         self.assertEqual(cursor, result.audio.size)
 
+    def test_opt_in_pose_tracks_preserve_pcm_and_cover_stream(self):
+        records = [dict(text="Peter bought five things. She knows the red cat.", voice="scylla"),
+                   dict(text="Hello there.", voice="ink")]
+        runtime = self.runtime
+        baseline = runtime.render_records(records, seed=5, steps=1, pause_ms=37)
+        keys = ("ovr", "arkit", "live2d")
+        for mask in range(8):
+            selected = [k for i, k in enumerate(keys) if mask & (1 << i)]
+            runtime.set_viseme_profiles(selected)
+            try:
+                result = runtime.render_records(records, seed=5, steps=1, pause_ms=37)
+                self.assertTrue((result.audio == baseline.audio).all())
+                for ch, old in zip(result.metadata["chunks"], baseline.metadata["chunks"], strict=True):
+                    al = ch["alignment"]
+                    self.assertEqual({k: al[k] for k in old["alignment"]}, old["alignment"])
+                    self.assertEqual(set(al) - set(old["alignment"]), set(selected))
+                    for key in selected:
+                        track = al[key]
+                        self.assertIsNotNone(track)
+                        size = dict(ovr=15, arkit=9, live2d=2)[key]
+                        self.assertEqual(len(track["channels"]), size)
+                        cursor, prev = ch["sample_start"], None
+                        for end, values in track["events"]:
+                            self.assertGreater(end, cursor)
+                            self.assertEqual(len(values), size)
+                            self.assertNotEqual(prev, values)
+                            self.assertTrue(all((-1 if key == "live2d" and i == 1 else 0) <= v <= 1 for i, v in enumerate(values)))
+                            if key == "ovr": self.assertEqual(sum(values), 1)
+                            cursor, prev = end, values
+                        self.assertEqual(cursor, ch["sample_end"])
+                        if ch["pause_samples"]:
+                            self.assertEqual(track["events"][0][1], [1]+[0]*14 if key == "ovr" else [0]*size)
+                        if key == "ovr":
+                            for phone, (a, b) in zip(ch["phones"], al["phones"]):
+                                if b > a and phone in ("p", "b", "m", "f", "v", "θ", "ð"):
+                                    values = next(v for e, v in track["events"] if e > a)
+                                    self.assertEqual(values.index(1), 1 if phone in "pbm" else 2 if phone in "fv" else 3)
+                if mask == 7:
+                    tracks = [e.metadata["alignment"] for e in runtime.synthesize_stream(records, seed=5, steps=1, pause_ms=37) if e.type == "audio_chunk"]
+                    self.assertEqual(tracks, [ch["alignment"] for ch in result.metadata["chunks"]])
+            finally:
+                runtime.set_viseme_profiles([])
+        with self.assertRaises(ValueError): runtime.set_viseme_profiles(["unknown"])
+
     def test_closing_a_stream_early_cancels_it(self):
         threads = threading.active_count()
         stream = self.runtime.synthesize_stream([dict(text="One. Two. Three. Four. Five. Six.", voice="scylla")], seed=1, steps=1)

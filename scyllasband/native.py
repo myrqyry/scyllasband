@@ -208,6 +208,9 @@ class NativeLibrary:
             self._declare("scyllasband_test_free", None, [c.c_void_p])
         # ABI 3.4: the pitch settings at the end of the sing request.
         self.has_pitch_settings = minor >= 4
+        self.has_viseme_profiles = hasattr(lib, "scyllasband_set_viseme_profiles")
+        if self.has_viseme_profiles:
+            self._declare("scyllasband_set_viseme_profiles", c.c_int, [c.c_void_p, c.c_uint32])
         self.check_layouts()
 
     def _declare(self, name: str, restype, argtypes) -> None:
@@ -420,6 +423,18 @@ class NativeRuntime:
             return ACCELERATORS[value]
         os.environ["SCYLLASBAND_COMPUTE_UNITS"] = value
         return ACCELERATORS["auto"]
+
+    def set_viseme_profiles(self, profiles: Sequence[str]) -> None:
+        """Select optional mouth tracks for subsequent requests; [] disables them."""
+        bits = {"ovr": 1, "arkit": 2, "live2d": 4}
+        if isinstance(profiles, str) or any(name not in bits for name in profiles):
+            raise ValueError("Viseme profiles must be a sequence of ovr, arkit, live2d")
+        if not self.library.has_viseme_profiles:
+            if profiles:
+                raise NativeUnavailable("This native library lacks the local viseme profile extension")
+            return
+        mask = sum(bits[name] for name in set(profiles))
+        self.library.check(self.library.lib.scyllasband_set_viseme_profiles(self.handle, mask), "set_viseme_profiles")
 
     # --- lifecycle ---------------------------------------------------------------------------------------------------
     def close(self) -> None:

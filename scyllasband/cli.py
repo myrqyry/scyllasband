@@ -115,6 +115,7 @@ def _add_synthesis_args(parser: argparse.ArgumentParser, *, group: bool) -> None
                                                    "deviations (-2 to 2; default: the voice's own)")
     parser.add_argument("--pitch", type=float, help="pitch shift in semitones (-2 to 2; default 0)")
     parser.add_argument("--delivery", help="the same as one string, e.g. intensity=1,pace=-0.5,pitch=0")
+    parser.add_argument("--viseme-profiles", help="comma-separated ovr,arkit,live2d mouth tracks (local native engine only)")
     parser.add_argument("--style", help="speech style: spoken (default) or another of the bundle's speech styles")
     parser.add_argument("--no-creak-rule", dest="creak_rule", action="store_const", const=False, default=None,
                         help="turn off the bundle's creak rule (controls.creak_rule; on where the bundle says so), which shortens "
@@ -279,8 +280,14 @@ def _default_bundle(args: argparse.Namespace) -> Path:
 def _runtime(args: argparse.Namespace):
     """The one place the CLI picks its engine (scyllasband.native.open_runtime)."""
     from .native import open_runtime
-    return open_runtime(args.bundle or _default_bundle(args), engine=getattr(args, "engine", None), backend=args.backend, threads=args.threads,
-                        compute_units=args.compute_units, validate=not args.no_validate_bundle)
+    runtime = open_runtime(args.bundle or _default_bundle(args), engine=getattr(args, "engine", None), backend=args.backend, threads=args.threads,
+                           compute_units=args.compute_units, validate=not args.no_validate_bundle)
+    profiles = getattr(args, "viseme_profiles", None)
+    if profiles is not None:
+        if not hasattr(runtime, "set_viseme_profiles"):
+            raise ValueError("Viseme profiles require the local native engine")
+        runtime.set_viseme_profiles([name.strip() for name in profiles.split(",")])
+    return runtime
 
 
 def _build_native(args: argparse.Namespace) -> int:

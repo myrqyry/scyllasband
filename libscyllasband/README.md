@@ -438,3 +438,23 @@ Formats: `srt`, `vtt`, `audacity`; levels: `sentence`, `word`, `phone`.
 The exporter refuses inconsistent lengths and unlabelled text rather than
 estimating offsets. This extension does not cover the Python inference engine,
 singing, or downstream RVC/time stretching yet.
+
+### Optional avatar mouth tracks
+
+The local `scyllasband_set_viseme_profiles(runtime, mask)` extension selects
+OVR (1), ARKit (2), and Live2D (4) mouth profiles for subsequent speech requests.
+Combine bits to select several, or pass 0 to disable. The setting is captured
+when each request starts; do not change a shared runtime's selection between
+concurrent callers expecting different profiles. Feature-detect the symbol
+rather than assuming every upstream ABI 3.4 library has it. Python callers can
+use `NativeRuntime.set_viseme_profiles(["ovr", "arkit", "live2d"])`.
+
+The native CLI wrapper accepts `--viseme-profiles ovr,arkit,live2d` on speech
+commands. Each selected key in `alignment` contains ordered `channels` and
+`events` of `[exclusive_end_sample, full_pose_vector]`, or null for an
+unsupported phone inventory. OVR has 15 one-hot mouth categories, ARKit has
+nine symmetric mouth controls, and Live2D has two mouth parameters (opening
+and form). Consecutive identical poses are coalesced; pauses are neutral.
+These are heuristic mouth poses derived from model phone timing, not facial
+capture or a complete rig. They do not modify PCM or change the public request
+structure layout. Joined decoders still report alignment unavailable.

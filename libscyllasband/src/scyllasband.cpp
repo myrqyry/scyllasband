@@ -100,6 +100,7 @@ std::optional<bool> rule_setting(const std::atomic<int32_t>& setting) {
 void apply_rule_settings(const ScyllasBandRuntime* runtime, SynthesisOptions& options) {
     options.creak_rule = rule_setting(runtime->creak_rule);
     options.edge_silence = rule_setting(runtime->edge_silence);
+    options.viseme_profiles = runtime->viseme_profiles.load();
 }
 
 Json annotate(Engine& engine, Json metadata, const SynthesisOptions& options, const std::string& language, const Json& delivery, int steps,
@@ -330,6 +331,14 @@ ScyllasBandStatus scyllasband_set_edge_silence(ScyllasBandRuntime* runtime, int3
     return guarded([&] {
         require(runtime != nullptr, "runtime is required");
         runtime->edge_silence.store(enabled < 0 ? -1 : (enabled != 0 ? 1 : 0));
+    });
+}
+
+ScyllasBandStatus scyllasband_set_viseme_profiles(ScyllasBandRuntime* runtime, uint32_t profiles) {
+    return guarded([&] {
+        require(runtime != nullptr, "runtime is required");
+        require((profiles & ~7u) == 0, "Unknown viseme profile bits");
+        runtime->viseme_profiles.store(profiles);
     });
 }
 

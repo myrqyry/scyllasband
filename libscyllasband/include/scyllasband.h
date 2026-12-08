@@ -214,6 +214,16 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_set_creak_rule(ScyllasBandRuntime*
    each speech request as it starts. A bundle without the rule ignores it; singing never uses it. */
 SCYLLASBAND_API ScyllasBandStatus scyllasband_set_edge_silence(ScyllasBandRuntime* runtime, int32_t enabled);
 
+/* Local extension (feature-detect this symbol). Select optional sample-indexed
+   mouth tracks for subsequent speech requests on this runtime. 0 disables all;
+   combinations of the three named bits are accepted. Unknown bits are refused. */
+typedef enum {
+    SCYLLASBAND_VISEME_OVR = 1,
+    SCYLLASBAND_VISEME_ARKIT = 2,
+    SCYLLASBAND_VISEME_LIVE2D = 4
+} ScyllasBandVisemeProfile;
+SCYLLASBAND_API ScyllasBandStatus scyllasband_set_viseme_profiles(ScyllasBandRuntime* runtime, uint32_t profiles);
+
 /* --- singing (ABI 3.1.0; bundles whose voices_json "singing.supported" is true) ------------------------------------------
 
    A score is JSON: {"text", "bpm", "style", "notes": [[label, note, beats], ...]}; style one of voices_json "singing.styles"
