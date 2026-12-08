@@ -161,6 +161,30 @@ class NativeRuntimeTest(unittest.TestCase):
         again = self.runtime.render_records([dict(text="One line.", voice="scylla")], seed=3, steps=1)
         self.assertTrue((result.audio == again.audio).all())
 
+    def test_sample_alignment_tracks_actual_audio_and_nonframe_pause(self):
+        from scyllasband.alignment_export import export_alignment
+        records = [dict(text="Hello there.", voice="scylla"), dict(text="Good morning.", voice="ink")]
+        result = self.runtime.render_records(records, seed=5, steps=1, pause_ms=37)
+        meta = result.metadata
+        self.assertEqual(meta["sample_count"], result.audio.size)
+        self.assertEqual(len(meta["chunks"]), 2)
+        self.assertEqual(meta["chunks"][1]["pause_samples"], 888)
+        self.assertEqual(meta["chunks"][0]["sample_end"], meta["chunks"][1]["sample_start"])
+        self.assertEqual(meta["chunks"][-1]["sample_end"], result.audio.size)
+        self.assertIn("Hello", export_alignment(meta, result.sample_rate, format="srt", level="word"))
+        self.assertIn("Good", export_alignment(meta, result.sample_rate, format="srt", level="word"))
+        self.assertTrue(export_alignment(meta, result.sample_rate, format="audacity", level="phone"))
+        cursor = 0
+        for event in self.runtime.synthesize_stream(records, seed=5, steps=1, pause_ms=37):
+            if event.type == "audio_chunk":
+                self.assertEqual(event.metadata["sample_start"], cursor)
+                cursor += event.audio.size
+                self.assertEqual(event.metadata["sample_end"], cursor)
+                self.assertEqual(event.metadata["alignment"]["vrm1"][-1][0], cursor)
+            elif event.type == "done":
+                self.assertEqual(event.metadata["sample_count"], cursor)
+        self.assertEqual(cursor, result.audio.size)
+
     def test_closing_a_stream_early_cancels_it(self):
         threads = threading.active_count()
         stream = self.runtime.synthesize_stream([dict(text="One. Two. Three. Four. Five. Six.", voice="scylla")], seed=1, steps=1)

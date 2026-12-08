@@ -409,3 +409,32 @@ Configure with `-DSCYLLASBAND_PARITY_BUNDLE=<bundle> -DSCYLLASBAND_PARITY_PYTHON
 
 The Unicode tables in `src/scyllasband_unicode_tables.inc` come from Python's `unicodedata`; regenerate them
 with `python tools/generate_unicode_tables.py`.
+
+### Sample-indexed speech alignment (local extension)
+
+Native speech audio events now include absolute `sample_start` and `sample_end`
+(exclusive) in the concatenated PCM stream, and the done event includes
+`sample_count`. For frame-exact, non-joined decoders such as the v4 Vocos speech
+path, metadata also contains `pause_samples`, `speech_sample_start`, and
+`alignment` version 1: the latent `hop`, half-open `phones` sample intervals,
+`words` with G2P phone ranges and sentence/record provenance, and `vrm1` compact
+vowel-preset runs `[exclusive_end_sample, code]` (null for unknown phones).
+Word labels are normalized source words only where counts agree; otherwise
+labels are null. These are model-predicted phone timings, not forced acoustic
+alignment. No waveform or public C ABI changes. Additive metadata is automatic.
+Pitch-conditioned joined decoder events can carry another target's audio: these
+report `alignment_unavailable: joined_decoder` rather than invented phone times.
+Other unsupported layouts explicitly report why alignment is unavailable.
+
+Export native speech metadata and its original unmodified WAV to subtitle or
+label tracks, e.g.:
+
+```sh
+python -m scyllasband.alignment_export --metadata speech.json --wav speech.wav \
+    --format srt --level sentence --output speech.srt
+```
+
+Formats: `srt`, `vtt`, `audacity`; levels: `sentence`, `word`, `phone`.
+The exporter refuses inconsistent lengths and unlabelled text rather than
+estimating offsets. This extension does not cover the Python inference engine,
+singing, or downstream RVC/time stretching yet.
