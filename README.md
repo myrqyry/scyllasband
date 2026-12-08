@@ -422,3 +422,29 @@ The original BigVGAN remains available in the unmodified source bundle.
 This port supplies the builder and recipe/discovery core, not the interactive
 studio, in-memory preview, or preference-learning UI. v5 graphs require a
 separate qualification once the corresponding weights are available.
+
+### Offline Voice Studio
+
+Open the restored Tk desktop designer with a qualified v4 LiteRT source
+and local native library:
+
+```sh
+python -m scyllasband.voice_studio --bundle /path/to/v4/litert \
+    --library /path/to/libscyllasband_native.so gui
+```
+
+Compare original voices and blends, edit independent conditioning ratios,
+generate sweeps, explore two-to-four-parent recipes, audition expressions,
+compare descriptive acoustic measurements, rate neutral candidates, and
+save recipes, feedback, audition galleries or separate model bundles.
+Feedback profiles are bound to the source manifest; older v2 feedback is
+not assumed to apply to v4. No network or server is required.
+
+The GUI currently previews using qualified static graph export instead of
+the old v2 dynamic conditioning runtime. Uncached designs require temporary
+graph generation; the UI uses one background worker, a bounded session PCM
+cache and latest-only preview requests. Slider-triggered playback is opt-in
+and slower on cache misses. Temporary files live alongside the source
+bundle (not inside it), so that parent directory must be writable and have
+space for a derived model. They are removed when the session closes.
+Saved galleries and bundles are independent of the temporary session.
