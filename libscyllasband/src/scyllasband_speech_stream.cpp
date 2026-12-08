@@ -461,7 +461,7 @@ struct Target {
 
 // The next target of `stream` from `start`: its end, sentence and durations. `style`: the style row the durations are predicted for.
 Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool first, const DeliveryTensors& delivery, double speed,
-                   int64_t style) {
+                   int64_t style, double punctuation_pause_ms) {
     const int64_t shortest = engine.min_target_frames(), longest = engine.max_target_frames();
     const int64_t voice = engine.voice_index(stream.front().voice), language = engine.language_index(stream.front().language);
     std::map<std::size_t, Target> measured;  // the window's measurement is reused when the chosen end is the same silence
@@ -469,7 +469,9 @@ Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool 
         auto found = measured.find(end);
         if (found != measured.end()) return found->second;
         Target target{end, stream.sentence(start, end), {}};
-        target.durations = engine.durations(target.sentence, voice, language, delivery, speed, style);
+        target.durations = enforce_punctuation_pause_floor(target.sentence.phones,
+            engine.durations(target.sentence, voice, language, delivery, speed, style),
+            punctuation_pause_ms, speed, engine.sample_rate(), engine.latent_hop());
         measured.emplace(end, target);
         return target;
     };
@@ -726,7 +728,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
         }
         std::size_t start = 0;
         while (true) {
-            Target target = next_target(engine, stream, start, spoken == 0, delivery, options.speed, mode);
+            Target target = next_target(engine, stream, start, spoken == 0, delivery, options.speed, mode, options.punctuation_pause_ms);
             std::vector<AlignmentWord> words;
             const PlanChunk chunk = stream.target_chunk(start, target.end, blend ? nullptr : &words);
             const std::optional<uint64_t> seed = options.seed ? std::optional<uint64_t>(*options.seed + static_cast<uint64_t>(chunk.index)) : std::nullopt;
@@ -844,6 +846,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             if (!joined_at.is_null()) metadata.set("join", joined_at);
             metadata.set("delivery", resolved);
             metadata.set("first_audio_ms", Json(round1(*first_audio_ms)));
+            if (options.punctuation_pause_ms > 0) metadata.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
             const auto sample_end = sample_offset + static_cast<int64_t>(audio.size());
             metadata.set("sample_start", Json(sample_offset));
             metadata.set("sample_end", Json(sample_end));
@@ -876,6 +879,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
     Json summary{Json::Object{}};
     summary.set("chunks", Json(spoken));
     summary.set("sample_count", Json(sample_offset));
+    if (options.punctuation_pause_ms > 0) summary.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
     summary.set("first_audio_ms", first_audio_ms ? Json(round1(*first_audio_ms)) : Json());
     summary.set("elapsed_ms", Json(round1(elapsed_ms(started))));
     send(StreamEvent{StreamEvent::kDone, nullptr, 0, nullptr, summary});

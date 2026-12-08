@@ -135,6 +135,8 @@ def _add_synthesis_args(parser: argparse.ArgumentParser, *, group: bool) -> None
     parser.add_argument("--seed", type=int)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--pause-ms", type=float, default=0.0, help="extra silence when the voice, language or delivery changes")
+    parser.add_argument("--punctuation-pause-ms", type=float, default=0.0,
+                        help="native-only punctuation floor, 0–500 ms at speed 1; zero preserves model timing")
     parser.add_argument("--no-normalize-text", action="store_true")
     parser.add_argument("--no-progress", action="store_true")
 
@@ -310,9 +312,14 @@ def _build_native(args: argparse.Namespace) -> int:
 
 
 def _options(args: argparse.Namespace) -> dict:
-    return dict(steps=args.steps, sampler=args.sampler, speed=args.speed, seed=args.seed, temperature=args.temperature,
-                pause_ms=args.pause_ms, style=args.style, creak_rule=getattr(args, "creak_rule", None),
-                edge_silence=getattr(args, "edge_silence", None))
+    result = dict(steps=args.steps, sampler=args.sampler, speed=args.speed, seed=args.seed, temperature=args.temperature,
+                  pause_ms=args.pause_ms, style=args.style, creak_rule=getattr(args, "creak_rule", None),
+                  edge_silence=getattr(args, "edge_silence", None))
+    if getattr(args, "punctuation_pause_ms", 0):
+        if getattr(args, "engine", None) == "python":
+            raise ValueError("Punctuation timing requires the native engine")
+        result["punctuation_pause_ms"] = args.punctuation_pause_ms
+    return result
 
 
 def _progress(args: argparse.Namespace):

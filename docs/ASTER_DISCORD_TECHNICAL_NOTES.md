@@ -96,3 +96,23 @@ Auditions and full JSON report:
 
 Coverage: visible #dev and #general portions only; #requests and
 #serious-questions not yet read. No raw server archive or attachment download.
+
+## Further source: #serious-questions (November 7 and 16)
+
+[Channel](https://discord.com/channels/1530346167194488842/1530347745569935511).
+The developer reported roughly 2,000 hours of training audio and 60 hours of
+singing, with auxiliary pitch and audio annotation models, mixed real/acted/
+synthetic speech, and some manual labeling/blind testing of pitch and duration.
+G2P training targets language-rule coverage and vocabulary in both individual
+words and contextual phrases. Text normalization handles numbers, units, dates,
+punctuation and acronyms separately. LibriTTS-R (transformed voices/pitch/pace)
+and Project Gutenberg text were named as planned public-data additions for v5.
+The developer stated an intention to avoid restricted training-data licenses;
+specific licenses still need independent verification before reuse.
+
+The November 16 developer message specifically said the voice-cloning encoder
+would probably not ship with v5, while mentioning possible embedding editing.
+Consequently, qualify explicit identity-vector manipulation separately from
+reference-audio cloning, which requires an appropriate encoder. No access to
+the auxiliary training models or training scripts was established. This
+channel's visible history has been inspected; #requests remains unread.

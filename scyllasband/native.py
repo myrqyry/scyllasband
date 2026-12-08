@@ -211,6 +211,10 @@ class NativeLibrary:
         self.has_viseme_profiles = hasattr(lib, "scyllasband_set_viseme_profiles")
         if self.has_viseme_profiles:
             self._declare("scyllasband_set_viseme_profiles", c.c_int, [c.c_void_p, c.c_uint32])
+        self.has_punctuation_timing = hasattr(lib, "scyllasband_synthesize_records_timing_stream")
+        if self.has_punctuation_timing:
+            self._declare("scyllasband_synthesize_records_timing_stream", c.c_int,
+                          [c.c_void_p, c.c_void_p, c.c_char_p, c.c_double, EventCallback, c.c_void_p])
         self.check_layouts()
 
     def _declare(self, name: str, restype, argtypes) -> None:
@@ -599,11 +603,17 @@ class NativeRuntime:
 
     def synthesize_stream(self, records: Sequence[Mapping[str, Any]], *, normalize: bool = True, progress: TextIO | None = None,
                           style: str | None = None, creak_rule: bool | None = None, edge_silence: bool | None = None,
-                          **options: Any) -> Iterator[StreamingEvent]:
+                          punctuation_pause_ms: float = 0.0, **options: Any) -> Iterator[StreamingEvent]:
         """The records spoken target by target, as StreamingEvents (plan, chunk_started, audio_chunk, done). ``style``: a
         speech style of the bundle (:meth:`speech_styles`); the library refuses one the bundle cannot speak. ``creak_rule``:
         and ``edge_silence``: the bundle's creak rule and edge-silence rule on or off for this request (None: the bundle's
         default); a bundle without the rule ignores it."""
+        import math
+        punctuation_pause_ms = float(punctuation_pause_ms)
+        if not math.isfinite(punctuation_pause_ms) or not 0 <= punctuation_pause_ms <= 500:
+            raise ValueError("punctuation_pause_ms must be finite and within 0–500")
+        if punctuation_pause_ms and not self.library.has_punctuation_timing:
+            raise ValueError("Native library does not support punctuation timing; rebuild it")
         spoken_in = self._style(style)
         if (creak_rule is not None or edge_silence is not None) and not self.library.has_creak_switch:
             raise ValueError(f"{self.library.path} is ABI {self.library.version}, which has no switch for these rules; it needs "
@@ -615,6 +625,9 @@ class NativeRuntime:
             if self.library.has_creak_switch:   # the runtime keeps the setting: every request states its own
                 lib.scyllasband_set_creak_rule(self.handle, -1 if creak_rule is None else int(bool(creak_rule)))
                 lib.scyllasband_set_edge_silence(self.handle, -1 if edge_silence is None else int(bool(edge_silence)))
+            if punctuation_pause_ms:
+                return lib.scyllasband_synthesize_records_timing_stream(
+                    self.handle, c.byref(request), spoken_in, punctuation_pause_ms, callback, None)
             if spoken_in is None:
                 return lib.scyllasband_synthesize_records_stream(self.handle, c.byref(request), callback, None)
             return lib.scyllasband_synthesize_records_style_stream(self.handle, c.byref(request), spoken_in, callback, None)

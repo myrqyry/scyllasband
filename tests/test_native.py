@@ -161,6 +161,35 @@ class NativeRuntimeTest(unittest.TestCase):
         again = self.runtime.render_records([dict(text="One line.", voice="scylla")], seed=3, steps=1)
         self.assertTrue((result.audio == again.audio).all())
 
+    def test_opt_in_punctuation_floor_is_per_request_and_preserves_default(self):
+        records = [dict(text="Haha, hello! Wait. Hello?", voice="scylla")]
+        rt = self.runtime
+        baseline = rt.render_records(records, seed=5, steps=1, speed=.85)
+        zero = rt.render_records(records, seed=5, steps=1, speed=.85, punctuation_pause_ms=0)
+        self.assertTrue((baseline.audio == zero.audio).all())
+        self.assertNotIn("punctuation_pause_ms", zero.metadata)
+        raised = rt.render_records(records, seed=5, steps=1, speed=.85, punctuation_pause_ms=500)
+        self.assertEqual(raised.metadata["punctuation_pause_ms"], 500)
+        self.assertEqual(raised.audio.size, raised.metadata["sample_count"])
+        self.assertGreater(raised.audio.size, baseline.audio.size)
+        floors = {"<pause_comma>": 110, "<end_stmt>": 260, "<end_exclaim>": 280, "<end_question>": 300}
+        checked = set()
+        for chunk in raised.metadata["chunks"]:
+            self.assertEqual(chunk["punctuation_pause_ms"], 500)
+            for i, phone in enumerate(chunk["phones"][:-1]):
+                if phone in floors and chunk["phones"][i+1] == "<sil>":
+                    checked.add(phone)
+                    self.assertGreaterEqual(chunk["durations"][i+1] * 512 / 24,
+                                            floors[phone] * 500 / 260 / .85)
+        self.assertTrue({"<pause_comma>", "<end_stmt>"} <= checked)
+        stream = list(rt.synthesize_stream(records, seed=5, steps=1, speed=.85, punctuation_pause_ms=500))
+        import numpy as np
+        self.assertTrue(np.array_equal(raised.audio, np.concatenate([e.audio for e in stream if e.type == "audio_chunk"])))
+        self.assertTrue((baseline.audio == rt.render_records(records, seed=5, steps=1, speed=.85).audio).all())
+        for invalid in (-1, 501, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                rt.render_records(records, seed=5, steps=1, punctuation_pause_ms=invalid)
+
     def test_sample_alignment_tracks_actual_audio_and_nonframe_pause(self):
         from scyllasband.alignment_export import export_alignment
         records = [dict(text="Hello there.", voice="scylla"), dict(text="Good morning.", voice="ink")]

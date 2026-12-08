@@ -63,6 +63,9 @@ std::vector<int> frames_to_durations(const std::vector<float>& values, const std
 std::vector<int> opening_minimums(const std::vector<std::string>& phones, const std::vector<int>& durations,
                                   const std::vector<int>& sentence_starts = {0});
 
+std::vector<int> enforce_punctuation_pause_floor(const std::vector<std::string>& phones, std::vector<int> durations,
+                                                 double pause_ms, double speed, int sample_rate, int samples_per_frame);
+
 // Modifier tokens in id order, each with its own bit.
 std::map<std::string, int64_t> modifier_bits(const std::map<std::string, int>& token_to_id);
 

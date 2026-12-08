@@ -200,6 +200,12 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records_style_stream(Sc
                                                                               const char* style, ScyllasBandEventCallback callback,
                                                                               void* user_data);
 
+/* Optional extension: punctuation_pause_ms is a 0..500 ms statement duration floor at speed 1.
+   Zero preserves existing timing. Floors apply before pitch and flow inference. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records_timing_stream(
+    ScyllasBandRuntime* runtime, const ScyllasBandRecordsRequest* request,
+    const char* style, double punctuation_pause_ms, ScyllasBandEventCallback callback, void* user_data);
+
 /* ABI 3.3.0. A bundle may declare a creak rule (manifest controls.creak_rule; scyllasband_voices_json "creak_rule"): before a
    spoken target is rendered, the unvoiced stretches its pitch contour puts inside vowels are shortened, which steadies how
    much creak the voice has from take to take. `enabled`: 1 applies the rule, 0 turns it off, a negative value goes back to

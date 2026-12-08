@@ -458,3 +458,21 @@ and form). Consecutive identical poses are coalesced; pauses are neutral.
 These are heuristic mouth poses derived from model phone timing, not facial
 capture or a complete rig. They do not modify PCM or change the public request
 structure layout. Joined decoders still report alignment unavailable.
+
+### Optional punctuation pause floor (local extension)
+
+The additive native C symbol
+`scyllasband_synthesize_records_timing_stream` accepts a per-request
+`punctuation_pause_ms` in 0–500. The existing records/style stream functions
+retain default timing. Python's native runtime accepts the same keyword on
+`render_records` and `synthesize_stream`; the CLI accepts
+`--engine native --punctuation-pause-ms 260`.
+At speed 1, 260 sets the reference statement floor (comma 110, semicolon/colon
+150, dash 130, question 300, exclamation 280, ellipsis 380 ms). Other values
+scale these floors, as does inverse speed; frames round upward to enforce the
+minimum. Zero bypasses the feature. Existing longer pauses are preserved.
+Only existing silence phones after punctuation are extended, before target
+selection and pitch/flow synthesis; no audio insertion or time stretching.
+A decoder's own edge trimming can affect audible timing. This is not a cap
+on excessive pauses and does not repair a model's nonverbal prediction.
+The Python inference engine and platform wrappers have not been ported.

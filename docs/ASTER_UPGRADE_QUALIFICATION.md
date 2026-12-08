@@ -56,3 +56,23 @@
 - Deliberately did not transplant v2 dynamic graph mutation. New comparisons create a temporary qualified static bundle on the source's parent filesystem, generate uncached clips in one worker, and close the runtime before cleanup. Session-local PCM cache preserves matching parent/endpoint clips and latest-only preview control. Slider auto-preview remains opt-in and is labelled slow. No in-memory live blend editing yet.
 - Real Tk/Xvfb qualification on the pinned v4 model passed: independent ratio selection, three-clip comparison, cached comparison and quick playback boundary, Auto and Soft expression editing, neutral preference rating and styled-rating refusal, exported bundle PCM byte parity with the neutral audition, five-point independent-axis sweep (seven clips including parents). No audible playback during this test. 277 Python tests passed including real native inference and restored preference/cache/descriptor regressions. Temporary GUI and export sessions removed; source and live model unchanged.
 - Next performance step: port dynamic v4 conditioning with tests for unchanged trained rows, endpoint parity, cache and graph reuse, and static export equivalence. The v5 model remains unqualified.
+
+## Restored native punctuation control
+
+Ported the v2 floor mapping to target duration measurement with an additive
+per-request records/style C entry point and native Python/CLI support.
+No change to existing request structs; 0 remains the unmodified default.
+Unlike v2's nearest-frame rounding, ceil enforces a literal minimum.
+Real model regression covers zero parity, 500 ms floor, unchanged subsequent
+default, streaming/collected PCM parity, and invalid values. Native unit
+suite 20/20, Python test suite 278 passed. The longer cross-engine parity
+harness was not rerun in this pass.
+
+At speed .85, seed 5, steps 4, Scylla speaking "Haha, hello! Wait. Hello?"
+has 84992 samples at default and 86016 with floor 260; final question
+silence grew from 320 to 362.7 ms, other pauses were already above the
+requested floors. Both WAV/JSON pairs saved under audio/discord-timing
+on the Windows qualification drive. No claim of subjective preference.
+Live v2/RVC settings remain untouched. Python-engine and Android/iOS
+bindings not migrated. See ASTER_DISCORD_TECHNICAL_NOTES.md for additional
+#serious-questions training/encoder findings.

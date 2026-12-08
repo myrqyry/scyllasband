@@ -303,11 +303,20 @@ ScyllasBandStatus scyllasband_synthesize_records_stream(ScyllasBandRuntime* runt
 
 ScyllasBandStatus scyllasband_synthesize_records_style_stream(ScyllasBandRuntime* runtime, const ScyllasBandRecordsRequest* request,
                                                               const char* style, ScyllasBandEventCallback callback, void* user_data) {
+    return scyllasband_synthesize_records_timing_stream(runtime, request, style, 0.0, callback, user_data);
+}
+
+ScyllasBandStatus scyllasband_synthesize_records_timing_stream(
+    ScyllasBandRuntime* runtime, const ScyllasBandRecordsRequest* request,
+    const char* style, double punctuation_pause_ms, ScyllasBandEventCallback callback, void* user_data) {
     return guarded([&] {
         require(runtime != nullptr && callback != nullptr, "runtime and callback are required");
+        require(std::isfinite(punctuation_pause_ms) && punctuation_pause_ms >= 0 && punctuation_pause_ms <= 500,
+                "punctuation_pause_ms must be finite and within 0–500");
         Json records;
         SynthesisOptions options = records_options_from(request, &records);
         options.style = style ? style : "";
+        options.punctuation_pause_ms = punctuation_pause_ms;
         apply_rule_settings(runtime, options);
         const uint64_t generation = runtime->engine->cancel_generation();
         std::lock_guard<std::mutex> lock(runtime->mutex);
