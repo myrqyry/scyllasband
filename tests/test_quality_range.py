@@ -64,6 +64,43 @@ class RangeQualityTest(unittest.TestCase):
             self.assertEqual(args.quality, "high")
             self.assertTrue(args.expand_delivery_range)
 
+    def test_group_speak_cli_respects_expand_delivery_range(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scyllasband import cli
+
+        captured = {}
+
+        class FakeRuntime:
+            def render_records(self, records, **kwargs):
+                captured["records"] = records
+                captured["kwargs"] = kwargs
+                return SimpleNamespace(audio=np.zeros(16, dtype=np.float32), sample_rate=24000, metadata={})
+
+        with TemporaryDirectory() as tmp:
+            out_wav = Path(tmp) / "out.wav"
+            with patch.object(cli, "_runtime", return_value=FakeRuntime()):
+                rc = cli.main(["group-speak", "--expand-delivery-range", "-o", str(out_wav),
+                               "[scylla:en_us:energy=4] ab."])
+            self.assertEqual(rc, 0)
+            self.assertTrue(captured["kwargs"]["expand_delivery_range"])
+            self.assertEqual(resolve_delivery(captured["records"][0]["delivery"])["energy"], 4.0)
+            self.assertIn("range=expanded,", captured["records"][0]["delivery"])
+
+            with patch.object(cli, "_runtime", return_value=FakeRuntime()):
+                rc = cli.main(["group-speak", "-o", str(out_wav), "[scylla:en_us:energy=4] ab."])
+            self.assertEqual(rc, 0)
+            self.assertFalse(captured["kwargs"]["expand_delivery_range"])
+            self.assertEqual(resolve_delivery(captured["records"][0]["delivery"])["energy"], 2.3)
+
+            with patch.object(cli, "_runtime", return_value=FakeRuntime()):
+                rc = cli.main(["group-speak", "--expand-delivery-range", "-o", str(out_wav),
+                               "[scylla:en_us:range=standard,energy=4] ab."])
+            self.assertEqual(rc, 0)
+            self.assertEqual(resolve_delivery(captured["records"][0]["delivery"])["energy"], 2.3)
+
     def test_explicit_standard_marker_overrides_global_expand(self):
         engine = _fake_engine()
         runtime = ScyllasBandRuntime(engine, bundle_dir=engine.bundle_dir, backend="onnx")

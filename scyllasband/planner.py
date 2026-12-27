@@ -127,7 +127,7 @@ GROUP_LANGUAGE_TAGS = frozenset({"en", "en_us", "en_gb", "es", "it", "de", "fr",
 
 
 def parse_group_lines(text: str, *, default_voice: str | None, default_language: str | None,
-                      default_delivery: Any = None) -> list[dict[str, Any]]:
+                      default_delivery: Any = None, expand_delivery_range: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for line_number, raw in enumerate(str(text or "").splitlines(), start=1):
         line = raw.strip()
@@ -137,20 +137,21 @@ def parse_group_lines(text: str, *, default_voice: str | None, default_language:
         position = 0
         for match in GROUP_TAG_RE.finditer(line):
             _append_group_row(rows, line_number, line[position:match.start()], voice, language, delivery)
-            voice, language, delivery = _parse_group_tag(match.group(1), voice, language, delivery)
+            voice, language, delivery = _parse_group_tag(
+                match.group(1), voice, language, delivery, expand_delivery_range=expand_delivery_range)
             position = match.end()
         _append_group_row(rows, line_number, line[position:], voice, language, delivery)
     return rows
 
 
-def _parse_group_tag(label: str, voice, language, delivery):
+def _parse_group_tag(label: str, voice, language, delivery, *, expand_delivery_range: bool = False):
     clean = label.strip()
     if ":" in clean:
         voice_part, language_part, *rest = clean.split(":", 2)
         voice = voice_part.strip() or voice
         language = language_part.strip() or language
         if rest and rest[0].strip():
-            delivery = delivery_spec(rest[0].strip())   # a new delivery tag replaces the active request
+            delivery = delivery_spec(rest[0].strip(), expand_range=expand_delivery_range)   # a new delivery tag replaces the active request
     elif clean in GROUP_LANGUAGE_TAGS:
         language = clean
     elif clean:

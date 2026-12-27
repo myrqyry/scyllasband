@@ -139,7 +139,8 @@ def _speak(args: argparse.Namespace) -> int:
 def _group_speak(args: argparse.Namespace) -> int:
     runtime = _runtime(args)
     records = parse_group_lines(_read_text(args), default_voice=args.voice, default_language=args.language,
-                                default_delivery=args.delivery)
+                                default_delivery=args.delivery,
+                                expand_delivery_range=args.expand_delivery_range)
     if not records:
         raise ValueError("No speakable group-speak lines found")
     result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args))
