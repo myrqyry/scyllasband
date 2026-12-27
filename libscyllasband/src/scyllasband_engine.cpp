@@ -1,5 +1,6 @@
 #include "scyllasband_engine.h"
 
+#include "scyllasband_noise.h"
 #include "scyllasband_score.h"
 #include "scyllasband_text.h"
 
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 
 namespace scyllasband {
 
@@ -17,8 +19,180 @@ const char* const kGraphContract = "scyllasband_measured_controls_v3";
 const char* const kGraphContractV4 = "scyllasband_measured_controls_v4";
 const char* const kGraphContractV5 = "scyllasband_measured_controls_v5";
 const char* const kGraphContractV5_1 = "scyllasband_measured_controls_v5_1";
+const char* const kGraphContractV5_2 = "scyllasband_measured_controls_v5_2";
+const char* const kGraphContractV5_3 = "scyllasband_measured_controls_v5_3";  // v5_2 for a model trained with non-verbal marks
+bool is_v5_2_contract(const std::string& contract) { return contract == kGraphContractV5_2 || contract == kGraphContractV5_3; }
 
-bool is_v5_contract(const std::string& contract) { return contract == kGraphContractV5 || contract == kGraphContractV5_1; }
+bool is_v5_contract(const std::string& contract) {
+    return contract == kGraphContractV5 || contract == kGraphContractV5_1 || is_v5_2_contract(contract);
+}
+
+std::vector<float> speech_block_f0(const std::vector<float>& latent_hz) {
+    const std::size_t T = latent_hz.size();
+    std::vector<float> log_hz(T), out(2 * T);
+    for (std::size_t t = 0; t < T; ++t) log_hz[t] = std::log(latent_hz[t]);
+    for (std::size_t t = 0; t < T; ++t) {
+        const float before = log_hz[t == 0 ? 0 : t - 1], here = log_hz[t], after = log_hz[t + 1 < T ? t + 1 : T - 1];
+        out[2 * t] = std::exp(0.25f * before + 0.75f * here);
+        out[2 * t + 1] = std::exp(0.75f * here + 0.25f * after);
+    }
+    return out;
+}
+
+std::vector<float> sung_block_f0(const std::vector<float>& latent_hz) {
+    const int64_t T = static_cast<int64_t>(latent_hz.size());
+    std::vector<float> out(static_cast<std::size_t>(2 * T), 0.0f);
+    if (T == 0) return out;
+    auto voiced = [&](int64_t t) { return latent_hz[static_cast<std::size_t>(t)] > 1.0f; };
+    auto log_of = [&](int64_t t) { return static_cast<double>(std::log(std::max(latent_hz[static_cast<std::size_t>(t)], 1.0f))); };
+    bool any = false, all = true;
+    for (int64_t m = 0; m < 2 * T; ++m) {
+        const double x = std::max(static_cast<double>(m) / 2.0 - 0.25, 0.0), base = std::floor(x);   // the first block holds the first frame
+        const int64_t a = std::clamp<int64_t>(static_cast<int64_t>(base), 0, T - 1), b = std::min<int64_t>(a + 1, T - 1);
+        const double w = std::clamp(x - base, 0.0, 1.0);
+        const int64_t near = w < 0.5 ? a : b;
+        float value = 0.0f;
+        if (voiced(a) && voiced(b)) value = static_cast<float>(std::exp(log_of(a) * (1.0 - w) + log_of(b) * w));
+        else if (voiced(near)) value = latent_hz[static_cast<std::size_t>(near)];
+        out[static_cast<std::size_t>(m)] = value;
+        any = any || value != 0.0f;
+        all = all && value != 0.0f;
+    }
+    if (!any || all) return out;
+    // Bridge every 0 in a straight line between the voiced blocks on either side; the ends are held.
+    const int64_t count = 2 * T;
+    int64_t previous = -1;
+    for (int64_t m = 0; m < count; ++m) {
+        if (out[static_cast<std::size_t>(m)] != 0.0f) {
+            previous = m;
+            continue;
+        }
+        int64_t next = m;
+        while (next < count && out[static_cast<std::size_t>(next)] == 0.0f) ++next;
+        for (int64_t i = m; i < next; ++i) {
+            double value;
+            if (previous < 0) value = out[static_cast<std::size_t>(next)];
+            else if (next >= count) value = out[static_cast<std::size_t>(previous)];
+            else {
+                const double left = out[static_cast<std::size_t>(previous)], right = out[static_cast<std::size_t>(next)];
+                value = left + (right - left) * static_cast<double>(i - previous) / static_cast<double>(next - previous);
+            }
+            out[static_cast<std::size_t>(i)] = static_cast<float>(value);
+        }
+        m = next - 1;
+    }
+    return out;
+}
+
+std::pair<int64_t, int64_t> edge_silence(std::vector<float>& audio, const std::vector<std::string>& phones, const std::vector<int>& durations,
+                                         bool lead, bool tail, int64_t ramp, int64_t hop) {
+    const std::size_t count = std::min(phones.size(), durations.size());
+    auto quiet = [&](std::size_t i) { return phones[i].rfind("<", 0) == 0 || durations[i] == 0; };
+    std::size_t first = 0, last = count;
+    while (first < count && quiet(first)) ++first;
+    while (last > first && quiet(last - 1)) --last;
+    const int64_t total = static_cast<int64_t>(audio.size());
+    int64_t lead_frames = 0, tail_frames = 0;
+    for (std::size_t i = 0; i < first; ++i) lead_frames += durations[i];
+    for (std::size_t i = last; i < count; ++i) tail_frames += durations[i];
+    int64_t lead_samples = lead ? std::min(lead_frames * hop, total) : 0, tail_samples = tail ? std::min(tail_frames * hop, total) : 0;
+    if (lead_samples <= ramp) lead_samples = 0;
+    if (tail_samples <= ramp) tail_samples = 0;
+    const float step = ramp > 1 ? 1.0f / static_cast<float>(ramp - 1) : 0.0f;
+    if (lead_samples) {
+        std::fill_n(audio.begin(), lead_samples - ramp, 0.0f);
+        for (int64_t i = 0; i < ramp; ++i) audio[static_cast<std::size_t>(lead_samples - ramp + i)] *= static_cast<float>(i) * step;
+    }
+    if (tail_samples) {
+        std::fill(audio.begin() + (total - tail_samples + ramp), audio.end(), 0.0f);
+        for (int64_t i = 0; i < ramp; ++i) audio[static_cast<std::size_t>(total - tail_samples + i)] *= static_cast<float>(ramp - 1 - i) * step;
+    }
+    return {lead_samples, tail_samples};
+}
+
+CreakRecord creak_trim(std::vector<float>& contour, const std::vector<std::string>& phones, const std::vector<int>& durations,
+                       const CreakRule& rule, double scale, double center, double voiced_threshold, std::optional<bool> applies) {
+    const std::size_t T = contour.size() / 2;
+    const std::size_t count = std::min(phones.size(), durations.size());
+    std::vector<uint8_t> sonorant(count, 0), held(count, 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (phones[i].rfind("<", 0) == 0) continue;
+        for (char32_t ch : unicode::decode(phones[i])) sonorant[i] = sonorant[i] || rule.sonorant_chars.find(ch) != std::u32string::npos;
+    }
+    if (!rule.statement_ends.empty()) {
+        auto token = [&](std::ptrdiff_t i) { return phones[static_cast<std::size_t>(i)].rfind("<", 0) == 0; };
+        auto frames = [&](std::ptrdiff_t i) { return durations[static_cast<std::size_t>(i)] > 0; };
+        auto voiced_kind = [&](std::ptrdiff_t i) { return sonorant[static_cast<std::size_t>(i)] != 0; };
+        for (std::size_t end = 0; end < count; ++end) {
+            if (!rule.statement_ends.count(phones[end])) continue;
+            std::ptrdiff_t i = static_cast<std::ptrdiff_t>(end) - 1;
+            while (i >= 0 && token(i)) --i;
+            while (i >= 0 && !token(i) && !(voiced_kind(i) && frames(i))) --i;
+            for (; i >= 0 && !token(i) && (voiced_kind(i) || !frames(i)); --i) held[static_cast<std::size_t>(i)] = sonorant[static_cast<std::size_t>(i)];
+        }
+    }
+    // `every`: the vowel and sonorant frames; `mask`: those of them the rule covers.
+    std::vector<uint8_t> every, mask;
+    every.reserve(T);
+    mask.reserve(T);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t length = static_cast<std::size_t>(std::max(durations[i], 0));
+        every.insert(every.end(), length, sonorant[i]);
+        mask.insert(mask.end(), length, sonorant[i] && !held[i] ? 1 : 0);
+    }
+    if (mask.size() != T) throw std::invalid_argument("creak rule: the phone durations do not cover the contour");
+    const float* pitch = contour.data();
+    float* voicing = contour.data() + T;
+    const float floor = static_cast<float>(2.0 * voiced_threshold - 1.0);
+    CreakRecord record;
+    std::vector<float> voiced_pitch;
+    std::size_t masked = 0, unvoiced_masked = 0, voiced_all = 0;
+    double voicing_sum = 0.0;
+    for (std::size_t t = 0; t < T; ++t) {
+        const bool voiced = voicing[t] > floor;
+        if (voiced) {
+            voicing_sum += static_cast<double>(voicing[t]);
+            ++voiced_all;
+        }
+        if (every[t] && voiced) voiced_pitch.push_back(pitch[t] * static_cast<float>(scale) + static_cast<float>(center));
+        if (every[t] && !mask[t]) ++record.skipped;
+        if (!mask[t]) continue;
+        ++masked;
+        if (!voiced) ++unvoiced_masked;
+    }
+    if (masked == 0 || voiced_pitch.empty()) return record;
+    std::sort(voiced_pitch.begin(), voiced_pitch.end());
+    const std::size_t middle = voiced_pitch.size() / 2;
+    const double median = voiced_pitch.size() % 2 ? voiced_pitch[middle] : (voiced_pitch[middle - 1] + voiced_pitch[middle]) / 2.0f;
+    const double share = static_cast<double>(unvoiced_masked) / static_cast<double>(masked);
+    record.measured = true;
+    record.share = record.after = share;
+    record.median_st = median;
+    if ((applies ? !*applies : median < rule.min_median_st) || share <= rule.target) return record;
+    const double keep = rule.target / share;
+    const float on = static_cast<float>(voicing_sum / static_cast<double>(voiced_all));
+    std::vector<uint8_t> flagged(T);
+    for (std::size_t t = 0; t < T; ++t) flagged[t] = mask[t] && !(voicing[t] > floor);
+    double carry = 0.0;
+    for (std::size_t t = 0; t < T;) {
+        if (!flagged[t]) {
+            ++t;
+            continue;
+        }
+        std::size_t end = t;
+        while (end < T && flagged[end]) ++end;
+        const double want = static_cast<double>(end - t) * keep + carry;
+        const std::size_t kept = static_cast<std::size_t>(std::floor(want + 1e-9));
+        carry = want - static_cast<double>(kept);
+        for (std::size_t i = t; i + kept < end; ++i) voicing[i] = on;
+        t = end;
+    }
+    std::size_t left = 0;
+    for (std::size_t t = 0; t < T; ++t) left += mask[t] && !(voicing[t] > floor);
+    record.applied = true;
+    record.after = static_cast<double>(left) / static_cast<double>(masked);
+    return record;
+}
 
 namespace {
 
@@ -61,6 +235,13 @@ const std::vector<std::string> kDurationInputsV5 = with_inputs(kDurationInputs, 
 const std::vector<std::string> kVectorInputsV5 = with_inputs(kVectorInputs, {kIdentityInput, kDeliveryModeInput});
 const std::vector<std::string> kFlowInputsV5 = with_inputs(kFlowInputs, {kIdentityInput, kDeliveryModeInput});
 const std::vector<std::string> kPitchInputsV5 = with_inputs(kPitchInputs, {"prefix_latents", "prefix_mask", kIdentityInput, kDeliveryModeInput});
+// v5_2 (contract.py VECTOR_INPUTS_V5_2, VOCODER_INPUTS_V5_2): the flow graphs take the sung contour last, and the decoder
+// graphs take pitch and noise instead of the three ids.
+const std::vector<std::string> kVectorInputsV5_2 = with_inputs(kVectorInputsV5, {"expanded_contour"});
+const std::vector<std::string> kFlowInputsV5_2 = with_inputs(kFlowInputsV5, {"expanded_contour"});
+const std::vector<std::string> kVocoderInputsV5_2 = {"latents", "latent_mask", "f0", "noise"};
+const double kA4Midi = 69.0;  // the MIDI note of the sung pitch reference (440 Hz)
+const uint64_t kDecoderNoiseSalt = 0xD1B54A32D192ED03ULL;  // a target's decoder noise is a draw apart from its flow noise
 const std::vector<std::string> kRequiredAssets = {"phone_vocab", "voice_index", "language_index", "g2p_config", "g2p_tokenizer", "g2p_language_map"};
 
 std::map<std::string, int64_t> load_index(const std::string& path) {
@@ -103,11 +284,14 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
     // pitch predictor takes the contour rendered so far as a prefix, and pauses after punctuation carry the sounded-pause
     // mark by default (controls.pause_marks).
     v5_ = is_v5_contract(graph_contract_);
+    v5_2_ = is_v5_2_contract(graph_contract_);
     // v4 and v5 flows take the delivery mode id on every call (the spoken row for speech); v3 flows have no such input.
     feeds_delivery_mode_ = graph_contract_ == kGraphContractV4 || v5_;
     const Json& modes = controls.get("delivery_modes");
     if (feeds_delivery_mode_ && modes.get("enabled").boolean(false)) {
         for (const auto& [mode, id] : modes.get("ids").items()) singing_.mode_ids[mode] = id.integer();
+        // v5_2: a style the flow alone has a row for (the sung row) is listed in flow_ids only; it takes that row.
+        for (const auto& [mode, id] : modes.get("flow_ids").items()) singing_.mode_ids.emplace(mode, id.integer());
         const Json& singing = modes.get("singing");
         for (const Json& mode : singing.get("modes").elements()) singing_.modes.push_back(mode.str());
         singing_.sampler = unicode::encode(unicode::lower(unicode::decode(singing.get("sampler").str("heun"))));
@@ -124,6 +308,56 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
         for (const auto& [voice_id, center] : singing.get("voice_midi_center").items()) singing_.voice_center[voice_id] = center.num();
         singing_.v5 = v5_;
         for (const auto& [alias, style] : modes.get("aliases").items()) singing_.aliases.emplace_back(alias, style.str());
+        if (v5_) {   // the planning rules the bundle declares for its sung phrases
+            singing_.syllable_timing = singing.get("timing").get("syllable_per_note").boolean(false);
+            const Json& room = singing.get("phrase_room");
+            if (room.is_object()) {
+                singing_.phrase_room = true;
+                singing_.to_next_phrase = room.get("to_next_phrase").boolean(false);
+                singing_.last_phrase_seconds = room.get("last_phrase_seconds").num(0.0);
+            }
+            const Json& fade = singing.get("phrase_fade");
+            if (fade.is_object()) {
+                singing_.phrase_fade = true;
+                singing_.fade_seconds = fade.get("fade_seconds").num(0.03);
+                singing_.silent_tail_seconds = fade.get("silent_tail_seconds").num(0.0);
+            }
+            const Json& marks = singing.get("gap_marks");
+            if (marks.is_object()) {
+                singing_.rest_mark = marks.get("token").str();
+                singing_.sounded_rest_frames = static_cast<int>(marks.get("min_frames").integer(1));
+                singing_.mark_after_first_word = marks.get("after_first_word").boolean(true);
+            }
+            for (const auto& [from, to] : singing.get("diction").get("substitute").items()) singing_.diction.emplace_back(from, to.str());
+            const Json& fit = singing.get("consonant_fit");
+            if (fit.is_object()) {
+                singing_.consonant_fit = true;
+                for (const auto& [name, phones] : fit.get("classes").items()) {
+                    std::vector<std::string> members;
+                    for (const Json& phone : phones.elements()) members.push_back(phone.str());
+                    const std::string suffix = "_first_chars";   // a class may be written <class>_first_chars
+                    const bool suffixed = name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+                    singing_.consonant_classes.emplace_back(suffixed ? name.substr(0, name.size() - suffix.size()) : name, std::move(members));
+                }
+                for (const Json& ch : fit.get("strip").elements()) singing_.fit_strip += unicode::decode(ch.str());
+                for (const Json& ch : fit.get("vowel_first_chars").elements()) singing_.fit_vowels += unicode::decode(ch.str());
+                for (const auto& [name, lengths] : fit.get("targets").items()) {
+                    const bool listed = std::any_of(singing_.consonant_classes.begin(), singing_.consonant_classes.end(),
+                                                    [&](const auto& item) { return item.first == name; });
+                    if (lengths.size() != 3 || !listed) {
+                        throw std::invalid_argument("This bundle's consonant fit must give [initial, medial, final] frames for classes it lists");
+                    }
+                    singing_.consonant_targets[name] = {static_cast<int>(lengths.elements()[0].integer()), static_cast<int>(lengths.elements()[1].integer()),
+                                                        static_cast<int>(lengths.elements()[2].integer())};
+                }
+            }
+            const Json& beat = singing.get("beat_shift");
+            if (beat.is_object()) {
+                singing_.beat_shift = true;
+                singing_.beat_margin = static_cast<int>(beat.get("vowel_donor_margin_frames").integer(0));
+                singing_.beat_silence = beat.get("silence_token").str("<sil>");
+            }
+        }
     }
     auto spoken = singing_.mode_ids.find("spoken");
     spoken_mode_ = spoken == singing_.mode_ids.end() ? 0 : spoken->second;
@@ -138,6 +372,15 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
         }
     }
     for (const Json& style : modes.get("controls_absent").get("styles").elements()) uncontrolled_styles_.insert(style.str());
+    const Json& flow_ids = modes.get("flow_ids");
+    if (singing_.enabled() && flow_ids.is_object()) {
+        for (const std::string& style : speech_styles_) {
+            if (!flow_ids.get(style).is_number()) {
+                throw std::invalid_argument("This bundle gives no flow row (controls.delivery_modes.flow_ids) for " + style);
+            }
+            flow_rows_[singing_.mode_ids.at(style)] = flow_ids.get(style).integer();
+        }
+    }
     auto asset = [&](const std::string& key) { return bundle_dir_ + "/" + assets.get(key).str(); };
 
     Json vocab = Json::parse_file(asset("phone_vocab"));
@@ -150,6 +393,21 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
     voice_to_id_ = load_index(asset("voice_index"));
     language_to_id_ = load_index(asset("language_index"));
     bits_ = modifier_bits(phone_to_id_);
+    // Optional (controls.nonverbal_marks): where the manifest states the marks' modifier bits, they are the vocabulary's.
+    for (const char* key : {"marker", "long"}) {
+        const Json& mark = controls.get("nonverbal_marks").get(key);
+        auto bit = bits_.find(mark.get("token").str());
+        if (bit != bits_.end() && mark.get("modifier_bit").is_number() && bit->second != mark.get("modifier_bit").integer()) {
+            throw std::invalid_argument("Bundle non-verbal mark '" + bit->first + "' states modifier bit " + std::to_string(mark.get("modifier_bit").integer()) +
+                                        ", but the phone vocabulary gives it " + std::to_string(bit->second));
+        }
+    }
+    for (const auto& entry : singing_.diction) {   // sung diction and the gap mark name phones of the vocabulary
+        if (!phone_to_id_.count(entry.second)) throw std::invalid_argument("This bundle's sung diction names phones outside its vocabulary: " + entry.second);
+    }
+    if (!singing_.rest_mark.empty() && !phone_to_id_.count(singing_.rest_mark)) {
+        throw std::invalid_argument("This bundle's gap mark '" + singing_.rest_mark + "' is not in its phone vocabulary");
+    }
     if (v5_) {
         const Json table = Json::parse_file(asset("voice_identity"));
         identity_dim_ = table.get("dim").integer();
@@ -182,8 +440,78 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
                                   b.get("pitch_estimator").str(), b.get("vector_flow").str(), b.get("vector_estimator_first").str(),
                                   b.get("vector_flow_first").str()});
     }
+    const Json& pitch_model = modes.get("singing").get("pitch_model");
+    if (v5_2_ && pitch_model.is_object()) {
+        const std::string key = pitch_model.get("bucket_key").str("sung_pitch_estimator");
+        std::size_t index = 0;
+        for (const Json& b : controls.get("target_buckets").get("buckets").elements()) {
+            const std::string component = b.get(key).str();
+            if (!component.empty() && !manifest_.get("components").get(component).get("artifacts").get(backend_->name()).is_null()) {
+                buckets_[index].sung_pitch_estimator = component;
+                sung_pitch_graphs_ = true;
+            }
+            ++index;
+        }
+        sung_pitch_steps_ = static_cast<int>(pitch_model.get("sampler").get("steps").integer(8));
+        sung_pitch_heun_ = unicode::encode(unicode::lower(unicode::decode(pitch_model.get("sampler").get("default").str("heun")))) == "heun";
+    }
     std::sort(buckets_.begin(), buckets_.end(), [](const Bucket& a, const Bucket& b) { return a.frames < b.frames; });
     load_decoders();
+    if (!decoders_.count("vocos")) {
+        for (const auto& [name, decoder] : decoders_) {
+            if (decoder.component == "vocoder") default_decoder_ = name;
+        }
+    }
+    for (const auto& [name, decoder] : decoders_) {
+        if (!decoder.takes_pitch) continue;
+        takes_pitch_ = true;
+        const Json& f0 = controls.get("decoders").get(name).get("f0");
+        f0_speech_hz_ = f0.get("speech").get("reference_hz").num(100.0);
+        f0_speech_scale_ = f0.get("speech").get("scale").num(controls.get("pitch").get("scale").num(6.0));
+        f0_speech_center_ = f0.get("speech").get("center").num(controls.get("pitch").get("center").num(10.0));
+        f0_sung_hz_ = f0.get("sung").get("reference_hz").num(440.0);
+        f0_sung_scale_ = f0.get("sung").get("pitch_scale").num(24.0);
+        f0_sung_center_ = f0.get("sung").get("midi_center").num(60.0);
+    }
+    const Json& creak = controls.get("creak_rule");
+    if (creak.is_object()) {
+        CreakRule rule;
+        rule.on_by_default = creak.get("default").boolean(false);
+        rule.target = creak.get("target").num(0.1);
+        rule.min_median_st = creak.get("min_median_st").num(7.0);
+        rule.sonorant_chars = unicode::decode(creak.get("sonorant_chars").str());
+        if (creak.get("styles").is_array()) {
+            for (const Json& style : creak.get("styles").elements()) {
+                auto row = singing_.mode_ids.find(style.str());
+                if (style.str() == "spoken") rule.rows.insert(spoken_mode_);
+                else if (row != singing_.mode_ids.end()) rule.rows.insert(row->second);
+            }
+        } else {
+            rule.rows.insert(spoken_mode_);
+        }
+        const Json& statement_end = creak.get("statement_end");
+        if (statement_end.get("skip").str() == "last_stretch" && statement_end.get("ends").is_array()) {
+            for (const Json& token : statement_end.get("ends").elements()) rule.statement_ends.insert(token.str());
+        }
+        const Json& applies = creak.get("applies");
+        if (applies.get("by").str() == "voice") {
+            rule.voices.emplace();
+            if (applies.get("voices").is_array()) {
+                for (const Json& voice : applies.get("voices").elements()) rule.voices->insert(voice.str());
+            }
+        }
+        creak_ = std::move(rule);
+    }
+    const Json& edges = controls.get("edge_silence");
+    if (edges.is_object()) {
+        EdgeSilence rule;
+        rule.on_by_default = edges.get("default").boolean(false);
+        rule.ramp = edges.get("ramp_samples").integer(480);
+        for (const Json& style : edges.get("styles").elements()) rule.styles.insert(style.str());
+        edge_silence_ = std::move(rule);
+    }
+    singing_.guidance_enabled = !(modes.get("singing").get("guidance_enabled").type() == Json::Type::boolean &&
+                                  !modes.get("singing").get("guidance_enabled").boolean());
     auto singing_decoder = decoders_.find(singing_.decoder);
     singing_.decoder_required = v5_ && !(singing_decoder != decoders_.end() && singing_decoder->second.optional);
     // v2 was trained on targets of 64 to 420 latent frames (about 1.4 to 9 seconds): shorter targets lose their prosody and
@@ -208,6 +536,17 @@ Engine::Engine(const BackendOptions& options, std::unique_ptr<Backend> backend) 
     z_scale_ = delivery.get("z_scale").num(5.0);
     z_limit_ = delivery.get("z_limit").num(2.5);
     min_spoken_phones_ = static_cast<int>(delivery.get("min_spoken_phones").integer(4));
+    const Json& pace_default = delivery.get("duration_pace_default");
+    duration_pace_absent_ = pace_default.get("mode").str() == "absent";
+    const Json& pace_scale = pace_default.get("scale");
+    duration_pace_scaled_ = duration_pace_absent_ && pace_scale.is_object();
+    duration_pace_per_unit_ = duration_pace_scaled_ ? pace_scale.get("per_unit").num(0.0) : 0.0;
+    duration_pace_uncontrolled_ = duration_pace_scaled_ && pace_scale.get("uncontrolled_styles").boolean(false);
+    const Json& intensity_scale = delivery.get("intensity_scale");
+    intensity_scale_default_ = intensity_scale.get("default").num(1.0);
+    if (intensity_scale.get("voices").is_object()) {
+        for (const auto& [voice_id, scale] : intensity_scale.get("voices").items()) intensity_scales_[voice_id] = scale.num(intensity_scale_default_);
+    }
     for (std::size_t i = 0; i < 3; ++i) {
         const Json& range = delivery.get("ranges").get(kDeliveryControls[i]);
         if (range.size() == 2) {
@@ -277,15 +616,17 @@ void Engine::validate() const {
     }
     const Json& controls = manifest_.get("controls");
     const std::string contract = controls.get("graph_input_contract").str();
-    const bool v4 = contract == kGraphContractV4, v5 = is_v5_contract(contract);
+    const bool v4 = contract == kGraphContractV4, v5 = is_v5_contract(contract), v5_2 = is_v5_2_contract(contract);
     if (contract != kGraphContract && !v4 && !v5) {
         throw std::invalid_argument("Bundle graph contract '" + contract + "' is not supported by this runtime (expected one of '" + kGraphContract +
-                                    "', '" + kGraphContractV4 + "', '" + kGraphContractV5 + "', '" + kGraphContractV5_1 + "'). Download the current model.");
+                                    "', '" + kGraphContractV4 + "', '" + kGraphContractV5 + "', '" + kGraphContractV5_1 + "', '" + kGraphContractV5_2 + "', '" + kGraphContractV5_3 +
+                                    "'). Download the current model.");
     }
-    const std::vector<std::string>& vector_inputs = v5 ? kVectorInputsV5 : v4 ? kVectorInputsV4 : kVectorInputs;
+    const std::vector<std::string>& vector_inputs = v5_2 ? kVectorInputsV5_2 : v5 ? kVectorInputsV5 : v4 ? kVectorInputsV4 : kVectorInputs;
     const std::vector<std::string>& duration_inputs = v5 ? kDurationInputsV5 : kDurationInputs;
     const std::vector<std::string>& pitch_inputs = v5 ? kPitchInputsV5 : kPitchInputs;
-    const std::vector<std::string>& flow_inputs = v5 ? kFlowInputsV5 : v4 ? kFlowInputsV4 : kFlowInputs;
+    const std::vector<std::string>& flow_inputs = v5_2 ? kFlowInputsV5_2 : v5 ? kFlowInputsV5 : v4 ? kFlowInputsV4 : kFlowInputs;
+    const std::vector<std::string>& vocoder_inputs = v5_2 ? kVocoderInputsV5_2 : kVocoderInputs;
     const Json& assets = manifest_.get("assets");
     for (const std::string& key : kRequiredAssets) {
         const std::string rel = assets.get(key).str();
@@ -298,11 +639,19 @@ void Engine::validate() const {
     std::vector<std::pair<std::string, const std::vector<std::string>*>> expected = {
         {"g2p", nullptr}, {"duration_predictor", &duration_inputs}, {"vector_context_encoder", &kContextInputs},
         {controls.get("pitch").get("context_encoder").str("pitch_context_encoder"), &kContextInputs}};
+    // A speech decoder that declares a window (controls.decoders.<name>.window) decodes every length through its window's
+    // graph, so a bucket may leave it out; at least one bucket names it.
+    bool windowed = false, named = false;
+    for (const auto& [name, spec] : controls.get("decoders").items()) {
+        windowed = windowed || (spec.get("component").str("vocoder") == "vocoder" && spec.get("window").get("frames").integer(0) > 0);
+    }
+    for (const Json& b : buckets.elements()) named = named || !b.get("vocoder").str().empty();
+    if (windowed && !named) throw std::invalid_argument("Bundle buckets name no vocoder (a windowed decoder needs its window's bucket)");
     for (const Json& b : buckets.elements()) {
         if (b.get("pitch_estimator").str().empty()) throw std::invalid_argument("Bundle bucket has no pitch_estimator");
         expected.emplace_back(b.get("vector_estimator").str(), &vector_inputs);
         expected.emplace_back(b.get("pitch_estimator").str(), &pitch_inputs);
-        expected.emplace_back(b.get("vocoder").str(), &kVocoderInputs);
+        if (!windowed || !b.get("vocoder").str().empty()) expected.emplace_back(b.get("vocoder").str(), &vocoder_inputs);
         if (!b.get("vector_estimator_first").str().empty()) expected.emplace_back(b.get("vector_estimator_first").str(), &vector_inputs);
         if (!b.get("vector_flow").str().empty()) expected.emplace_back(b.get("vector_flow").str(), &flow_inputs);
         if (!b.get("vector_flow_first").str().empty()) expected.emplace_back(b.get("vector_flow_first").str(), &flow_inputs);
@@ -331,6 +680,8 @@ void Engine::validate() const {
         }
     }
     if (v5) validate_v5();
+    if (v5_2) validate_v5_2();
+    if (v5) validate_nonverbal_marks(contract == kGraphContractV5_3);
     const Json& voices = manifest_.get("voices");
     if (voices.size() == 0) throw std::invalid_argument("Bundle voices must each declare their languages");
     for (const Json& v : voices.elements()) {
@@ -390,12 +741,72 @@ void Engine::validate_v5() const {
     }
 }
 
+// controls.nonverbal_marks where a bundle declares it (a v5_3 bundle must; contract.py _validate_nonverbal_marks): both tokens
+// in the phone vocabulary, a word list, and the long words among the words.
+void Engine::validate_nonverbal_marks(bool required) const {
+    const Json& marks = manifest_.get("controls").get("nonverbal_marks");
+    if (marks.is_null()) {
+        if (required) {
+            throw std::invalid_argument("A bundle under this graph contract must declare controls.nonverbal_marks (marker.token, long.token, words)");
+        }
+        return;
+    }
+    const Json& words = marks.get("words");
+    const Json& long_words = marks.get("long_words");
+    if (!marks.is_object() || !words.is_array() || words.size() == 0 || !(long_words.is_null() || long_words.is_array())) {
+        throw std::invalid_argument("Bundle controls.nonverbal_marks must give marker.token, long.token and words (a list), and long_words as a list");
+    }
+    const Json vocab = Json::parse_file(bundle_dir_ + "/" + manifest_.get("assets").get("phone_vocab").str());
+    const Json& token_to_id = vocab.has("token_to_id") ? vocab.get("token_to_id") : vocab;
+    const Json& mark = marks.get("marker").get("token");
+    const Json& long_mark = marks.get("long").get("token");
+    if (!mark.is_string() || !long_mark.is_string() || !token_to_id.has(mark.str()) || !token_to_id.has(long_mark.str())) {
+        throw std::invalid_argument("Bundle non-verbal marks '" + mark.str() + "' and '" + long_mark.str() + "' are not both in the phone vocabulary");
+    }
+    std::set<std::string> listed;
+    for (const Json& word : words.elements()) listed.insert(word.str());
+    for (const Json& word : long_words.elements()) {
+        if (!listed.count(word.str())) throw std::invalid_argument("Bundle controls.nonverbal_marks.long_words must be among its words");
+    }
+}
+
+// What a v5_2 bundle declares beside the v5 tables (contract.py _validate_v5_2): the decoder behind its vocoder graphs, with
+// the pitch and noise inputs, and, where it has one, a well-formed creak rule.
+void Engine::validate_v5_2() const {
+    const Json& controls = manifest_.get("controls");
+    const Json* main = nullptr;
+    std::string main_name;
+    int count = 0;
+    for (const auto& [name, spec] : controls.get("decoders").items()) {
+        if (spec.get("component").str("vocoder") != "vocoder") continue;
+        main = &spec;
+        main_name = name;
+        ++count;
+    }
+    if (count != 1) {
+        throw std::invalid_argument("A bundle under this graph contract must declare the decoder behind its vocoder graphs "
+                                    "(one entry of controls.decoders with component 'vocoder')");
+    }
+    std::vector<std::string> inputs;
+    for (const Json& input : main->get("inputs").elements()) inputs.push_back(input.str());
+    if (inputs != kVocoderInputsV5_2) throw std::invalid_argument("Bundle decoder '" + main_name + "' must declare the inputs latents, latent_mask, f0, noise");
+    const Json& rule = controls.get("creak_rule");
+    if (rule.is_null()) return;
+    const double target = rule.get("target").num(-1.0);
+    if (!rule.is_object() || rule.get("default").type() != Json::Type::boolean || !rule.get("target").is_number() || !(target > 0.0 && target < 1.0) ||
+        !rule.get("min_median_st").is_number() || !rule.get("sonorant_chars").is_string() || rule.get("sonorant_chars").str().empty()) {
+        throw std::invalid_argument("Bundle controls.creak_rule must give default (true or false), target (between 0 and 1), min_median_st and "
+                                    "sonorant_chars");
+    }
+}
+
 void Engine::load_decoders() {
     // controls.decoders (v4); a bundle without it has the Vocos vocoder only, as v3 manifests describe it.
     const Json& declared = manifest_.get("controls").get("decoders");
     for (const auto& [name, spec] : declared.items()) {
         DecoderSpec decoder{name, spec.get("component").str("vocoder"), static_cast<int>(spec.get("samples_per_frame").integer(512)), 0};
         decoder.optional = spec.get("required").type() == Json::Type::boolean && !spec.get("required").boolean();
+        for (const Json& input : spec.get("inputs").elements()) decoder.takes_pitch = decoder.takes_pitch || input.str() == "f0";
         // "latent_frames * 512" or "latent_frames * 512 - 256" (engine.py _OUTPUT_RULE).
         std::string rule;
         for (char c : spec.get("output_samples").str()) {
@@ -414,7 +825,9 @@ void Engine::load_decoders() {
         }
         decoders_[name] = decoder;
     }
-    if (!decoders_.count("vocos")) decoders_["vocos"] = DecoderSpec{"vocos", "vocoder", latent_hop_, latent_hop_ / 2};
+    // A bundle that declares no decoder for its vocoder graphs has Vocos there.
+    const bool declared_vocoder = std::any_of(decoders_.begin(), decoders_.end(), [](const auto& item) { return item.second.component == "vocoder"; });
+    if (!decoders_.count("vocos") && !declared_vocoder) decoders_["vocos"] = DecoderSpec{"vocos", "vocoder", latent_hop_, latent_hop_ / 2};
     const Json& components = manifest_.get("components");
     const std::string backend = backend_->name();
     for (const auto& [name, decoder] : decoders_) {
@@ -427,7 +840,9 @@ void Engine::load_decoders() {
                 if (spec.is_null()) throw std::invalid_argument("Bundle component '" + component + "' is named by a bucket but missing");
                 std::vector<std::string> inputs;
                 for (const Json& input : spec.get("inputs").elements()) inputs.push_back(input.str());
-                if (inputs != kVocoderInputs) throw std::invalid_argument("Bundle component '" + component + "' inputs differ from the contract");
+                if (inputs != (v5_2_ ? kVocoderInputsV5_2 : kVocoderInputs)) {
+                    throw std::invalid_argument("Bundle component '" + component + "' inputs differ from the contract");
+                }
                 const Json& artifact = spec.get("artifacts").get(backend);
                 if (artifact.is_null()) continue;
                 if (!std::filesystem::exists(std::filesystem::path(bundle_dir_) / artifact.get("path").str())) {
@@ -534,9 +949,13 @@ DeliveryTensors Engine::delivery_tensors(const std::string& voice_id, const Deli
         const double fallback = found != voice_defaults_.end() ? found->second[i] : 0.0;
         value[i] = delivery.controls[i] ? std::min(std::max(*delivery.controls[i], ranges_[i][0]), ranges_[i][1]) : fallback;
     }
+    // The intensity slot holds the intensity times the voice's scale (controls.delivery.intensity_scale); `resolved` keeps
+    // the request's own values.
+    auto scaled = intensity_scales_.find(voice_id);
+    const double graph[2] = {value[0] * (scaled != intensity_scales_.end() ? scaled->second : intensity_scale_default_), value[1]};
     DeliveryTensors out{};
     for (std::size_t i = 0; i < 2; ++i) {
-        out.values[i] = static_cast<float>(std::min(std::max(value[i], -z_limit_), z_limit_) / z_scale_);
+        out.values[i] = static_cast<float>(std::min(std::max(graph[i], -z_limit_), z_limit_) / z_scale_);
         out.present[i] = 1;
     }
     out.pitch = value[2];
@@ -576,9 +995,44 @@ void Engine::target_delivery(const std::vector<std::string>& phones, const Deliv
     }
 }
 
+void Engine::duration_delivery(const std::vector<std::string>& phones, const DeliveryTensors& delivery, float values[5], uint8_t present[5]) const {
+    target_delivery(phones, delivery, values, present);
+    if (duration_pace_scaled_) {
+        values[1] = 0.0f;
+        present[1] = 0;
+    } else if (duration_pace_absent_ && present[1] && values[1] == 0.0f) {
+        present[1] = 0;
+    }
+}
+
+void Engine::without_controls(DeliveryTensors& delivery, const std::string& voice, bool pace_given) const {
+    std::fill(std::begin(delivery.present), std::end(delivery.present), uint8_t{0});
+    if (!duration_pace_uncontrolled_ || !pace_given) return;
+    delivery.style_pace = delivery.values[1];
+    delivery.style_pace_set = true;
+    delivery.values[1] = delivery_tensors(voice, Delivery{}).values[1];
+}
+
+std::vector<std::string> Engine::speech_styles_with_pace() const {
+    std::vector<std::string> out;
+    for (const std::string& style : speech_styles_) {
+        if (speech_style(style).second || duration_pace_uncontrolled_) out.push_back(style);
+    }
+    return out;
+}
+
+double Engine::duration_pace(const DeliveryTensors& delivery) const {
+    if (delivery.present[1]) return static_cast<double>(delivery.values[1]) * z_scale_;
+    return delivery.style_pace_set ? static_cast<double>(delivery.style_pace) * z_scale_ : 0.0;
+}
+
 double Engine::pause_scale(const DeliveryTensors& delivery) const {
-    const double pace = delivery.present[1] ? static_cast<double>(delivery.values[1]) * z_scale_ : 0.0;
-    return std::exp(pace_pause_per_sd_ * pace);
+    return std::exp(pace_pause_per_sd_ * duration_pace(delivery));
+}
+
+double Engine::speech_scale(const DeliveryTensors& delivery) const {
+    if (!duration_pace_scaled_) return 1.0;
+    return std::exp(duration_pace_per_unit_ * duration_pace(delivery));
 }
 
 std::vector<float> Engine::melody(const std::vector<float>& contour, int64_t frames, const std::string& voice, double shift) const {
@@ -596,6 +1050,30 @@ std::vector<float> Engine::melody(const std::vector<float>& contour, int64_t fra
         out[t * 3] = static_cast<float>((st - melody_center_) / melody_scale_ * voiced);
         out[t * 3 + 1] = static_cast<float>(probability);
         out[t * 3 + 2] = static_cast<float>(voiced);
+    }
+    return out;
+}
+
+std::vector<float> Engine::speech_pitch(const std::vector<float>& contour, int64_t frames, const std::string& voice, double shift) const {
+    const auto edges = pitch_edges_.at(voice);
+    const double low = edges.first, high = edges.second, knee = std::min(knee_, (high - low) / 4.0);
+    const double top = high - knee, bottom = low + knee;
+    std::vector<float> out(static_cast<std::size_t>(frames));
+    for (std::size_t t = 0; t < out.size(); ++t) {
+        double st = static_cast<double>(contour[t]) * pitch_scale_ + pitch_center_ + shift;
+        if (st > top) st = top + knee * std::tanh((st - top) / knee);
+        if (st < bottom) st = bottom - knee * std::tanh((bottom - st) / knee);
+        const float line = static_cast<float>((st - pitch_center_) / pitch_scale_);  // channel 0 of the contour the flow was given
+        out[t] = static_cast<float>(f0_speech_hz_ * std::pow(2.0, (static_cast<double>(line) * f0_speech_scale_ + f0_speech_center_) / 12.0));
+    }
+    return out;
+}
+
+std::vector<float> Engine::sung_pitch(const std::vector<float>& contour, int64_t frames) const {
+    std::vector<float> out(static_cast<std::size_t>(frames), 0.0f);
+    for (std::size_t t = 0; t < out.size(); ++t) {
+        if (!(contour[t * 3 + 2] > 0.5f)) continue;
+        out[t] = static_cast<float>(f0_sung_hz_ * std::pow(2.0, (static_cast<double>(contour[t * 3]) * f0_sung_scale_ + f0_sung_center_ - kA4Midi) / 12.0));
     }
     return out;
 }
@@ -734,7 +1212,7 @@ std::vector<int> Engine::durations(const Sentence& sentence, int64_t voice, int6
     int64_t voice_id = voice, language_id = language;
     float values[5];
     uint8_t present[5];
-    target_delivery(sentence.phones, delivery, values, present);
+    duration_delivery(sentence.phones, delivery, values, present);
     std::vector<TensorView> duration_inputs = {view(DType::i64, {1, width}, ids.data()), view(DType::i64, {1, width}, segs.data()),
                                                view(DType::b8, {1, width}, mask.data()), view(DType::i64, {1}, &voice_id),
                                                view(DType::i64, {1}, &language_id), view(DType::f32, {1, 5}, values),
@@ -749,7 +1227,7 @@ std::vector<int> Engine::durations(const Sentence& sentence, int64_t voice, int6
     std::vector<float> predicted(frames.values.begin() + static_cast<std::ptrdiff_t>(offset),
                                  frames.values.begin() + static_cast<std::ptrdiff_t>(offset + target.size()));
     std::vector<int> out = frames_to_durations(predicted, sentence.phones, 1.0 / speed, pause_scale(delivery), sentence.min_pauses,
-                                               kTightDashPauseSeconds * sample_rate_ / latent_hop_);
+                                               kTightDashPauseSeconds * sample_rate_ / latent_hop_, speech_scale(delivery));
     return v5_ ? opening_minimums(sentence.phones, out, sentence.sentence_starts) : out;
 }
 
@@ -780,6 +1258,14 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
     if (score_melody && score_melody->size() != static_cast<std::size_t>(length) * 3) {
         throw std::invalid_argument("melody must be [" + std::to_string(length) + ", 3] (one row per latent frame); got " +
                                     std::to_string(score_melody->size()) + " values");
+    }
+    const std::vector<float>* sung_contour = sung ? sung->contour : nullptr;
+    if (sung_contour && (!score_melody || !v5_2_)) {
+        throw std::invalid_argument("contour is the pitch contour of a sung target (one with a melody) on a bundle whose flow takes one");
+    }
+    if (sung_contour && sung_contour->size() != static_cast<std::size_t>(length) * 3) {
+        throw std::invalid_argument("contour must be [" + std::to_string(length) + ", 3] (one row per latent frame); got " +
+                                    std::to_string(sung_contour->size()) + " values");
     }
     const Bucket& chosen = bucket(length);
     const int64_t frames = chosen.frames;
@@ -865,9 +1351,22 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
             contour_kept = take;
         }
     }
-    std::vector<float> rendered;
+    std::vector<float> rendered, latent_pitch;
+    // v5_2: the flow's contour input, zeros for speech and for a target sung from the score alone.
+    std::vector<float> expanded_contour(v5_2_ ? F * 3 : 0, 0.0f);
+    if (sung_contour) std::copy(sung_contour->begin(), sung_contour->end(), expanded_contour.begin());
+    std::optional<CreakRecord> creak;
+    std::vector<float> sampled_contour;
+    if (score_melody && v5_2_ && !sung_contour && !chosen.sung_pitch_estimator.empty()) {
+        // Singing from the score: the bundle's pitch graph samples the contour the flow and the decoder are given.
+        sampled_contour = score_contour(chosen, *score_melody, expanded, durations, voice_id, latent_mask, length, pitch_noise,
+                                        sung->pitch_follow, sung->pitch_level);
+        std::copy(sampled_contour.begin(), sampled_contour.end(), expanded_contour.begin());
+    }
+    const std::vector<float>* decoder_contour = sung_contour ? sung_contour : sampled_contour.empty() ? nullptr : &sampled_contour;
     if (score_melody) {
         std::copy(score_melody->begin(), score_melody->end(), expanded_melody.begin());
+        if (takes_pitch_) latent_pitch = decoder_contour ? sung_pitch(*decoder_contour, length) : score_pitch(*score_melody, length);
     } else {
     std::vector<float> c(2 * F, 0.0f), c_probe(2 * F);
     for (std::size_t r = 0; r < 2; ++r) std::copy_n(pitch_noise.begin() + static_cast<std::ptrdiff_t>(r * L), L, c.begin() + static_cast<std::ptrdiff_t>(r * F));
@@ -905,7 +1404,12 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
     }
     std::vector<float> contour(2 * L);
     for (std::size_t r = 0; r < 2; ++r) std::copy_n(c.begin() + static_cast<std::ptrdiff_t>(r * F), L, contour.begin() + static_cast<std::ptrdiff_t>(r * L));
+    if (creak_ && creak_->rows.count(mode_id) && request.creak_rule.value_or(creak_->on_by_default)) {
+        creak = creak_trim(contour, sentence.phones, durations, *creak_, pitch_scale_, pitch_center_, voiced_threshold_,
+                           creak_->voices ? std::optional<bool>(creak_->voices->count(voice) != 0) : std::nullopt);
+    }
     std::vector<float> melody_values = melody(contour, length, voice, delivery.pitch);
+    if (takes_pitch_) latent_pitch = speech_pitch(contour, length, voice, delivery.pitch);
     std::copy(melody_values.begin(), melody_values.end(), expanded_melody.begin());
     // The contour as the flow heard it, in the predictor's units and without the pitch shift (a shift is added after the
     // predictor: chaining it would add it again).
@@ -936,11 +1440,16 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
     // Guidance contrasts the conditioned velocity with the melody and mode switched off (no melody, the spoken row); it needs
     // the stepped graph.
     const bool guided = guidance != 1.0 && (score_melody != nullptr || mode_id != spoken_mode_);
-    const std::vector<float> no_melody(guided ? F * 3 : 0, 0.0f);
-    int64_t no_mode = spoken_mode_;
+    // The flow's own row of a spoken target's style, where the bundle numbers it apart from the duration and pitch graphs'.
+    auto flow_row = flow_rows_.find(mode_id);
+    int64_t flow_mode_id = !score_melody && flow_row != flow_rows_.end() ? flow_row->second : mode_id;
+    const std::vector<float> no_melody(guided ? F * 3 : 0, 0.0f), no_contour(guided ? expanded_contour.size() : 0, 0.0f);
+    auto spoken_flow_row = flow_rows_.find(spoken_mode_);
+    int64_t no_mode = spoken_flow_row != flow_rows_.end() ? spoken_flow_row->second : spoken_mode_;
     const std::optional<double> guidance_until = sung ? sung->guidance_until : std::nullopt;
     const float scale = static_cast<float>(guidance);
-    auto conditioned = [&](const std::vector<float>& state, double time, const std::vector<float>& melody_input, const int64_t* mode) {
+    auto conditioned = [&](const std::vector<float>& state, double time, const std::vector<float>& melody_input, const int64_t* mode,
+                           const std::vector<float>& contour_input) {
         time_value = static_cast<float>(time);
         std::vector<TensorView> inputs = {
             view(DType::f32, {1, latent_dim_, frames}, state.data()), view(DType::f32, {1}, &time_value),
@@ -953,12 +1462,13 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
             view(DType::f32, {1, frames, 3}, melody_input.data())};
         if (v5_) inputs.push_back(view(DType::f32, {1, identity_dim_}, identity_vector.data()));
         if (feeds_delivery_mode_) inputs.push_back(view(DType::i64, {1}, mode));
+        if (v5_2_) inputs.push_back(view(DType::f32, {1, frames, 3}, contour_input.data()));
         return run(estimator, inputs).values;
     };
     auto velocity = [&](const std::vector<float>& state, double time) {
-        std::vector<float> on = conditioned(state, time, expanded_melody, &mode_id);
+        std::vector<float> on = conditioned(state, time, expanded_melody, &flow_mode_id, expanded_contour);
         if (!guided || (guidance_until && time >= *guidance_until - 1e-6)) return on;
-        const std::vector<float> base = conditioned(state, time, no_melody, &no_mode);
+        const std::vector<float> base = conditioned(state, time, no_melody, &no_mode, no_contour);
         for (std::size_t i = 0; i < on.size(); ++i) on[i] = base[i] + scale * (on[i] - base[i]);
         return on;
     };
@@ -974,7 +1484,8 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
             view(DType::f32, {1, frames}, log_duration.data()), view(DType::i64, {1, frames}, sentence_type.data()),
             view(DType::f32, {1, frames, 3}, expanded_melody.data())};
         if (v5_) inputs.push_back(view(DType::f32, {1, identity_dim_}, identity_vector.data()));
-        if (feeds_delivery_mode_) inputs.push_back(view(DType::i64, {1}, &mode_id));
+        if (feeds_delivery_mode_) inputs.push_back(view(DType::i64, {1}, &flow_mode_id));
+        if (v5_2_) inputs.push_back(view(DType::f32, {1, frames, 3}, expanded_contour.data()));
         x = run(flow, inputs).values;
     }
     const float n = static_cast<float>(steps), n2 = static_cast<float>(2 * steps);
@@ -994,6 +1505,7 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
 
     SentenceResult result;
     result.contour = std::move(rendered);
+    result.pitch = std::move(latent_pitch);
     result.frames = length;
     result.bucket = frames;
     result.durations = durations;
@@ -1024,6 +1536,18 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
         metadata.set("melody_source", Json(score_melody ? "score" : "pitch_predictor"));
         metadata.set("guidance", Json(guidance));
     }
+    if (flow_mode_id != mode_id) metadata.set("flow_delivery_mode", Json(flow_mode_id));
+    if (v5_2_ && score_melody) metadata.set("contour_source", Json(sung_contour ? "contour" : sampled_contour.empty() ? "score" : "pitch_graph"));
+    if (creak) {
+        auto rounded = [](double value, double unit) { return std::round(value * unit) / unit; };
+        Json record{Json::Object{}};
+        record.set("applied", Json(creak->applied));
+        record.set("share", creak->measured ? Json(rounded(creak->share, 1000.0)) : Json());
+        record.set("after", creak->measured ? Json(rounded(creak->after, 1000.0)) : Json());
+        record.set("median_st", creak->measured ? Json(rounded(creak->median_st, 100.0)) : Json());
+        if (!creak_->statement_ends.empty()) record.set("skipped", Json(creak->skipped));
+        metadata.set("creak_rule", record);
+    }
     result.metadata = std::move(metadata);
     return result;
 }
@@ -1031,12 +1555,14 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
 std::vector<float> Engine::decode(const std::vector<float>& latents, int64_t frames, const DecodeRequest& request) {
     const std::string& voice = request.voice;
     const std::string& language = request.language;
-    const std::string& decoder = request.decoder;
+    const std::string& decoder = request.decoder.empty() ? default_decoder_ : request.decoder;
     static const std::vector<float> kNoLeft;
     const std::vector<float>& left = request.left ? *request.left : kNoLeft;
     const int64_t left_frames = request.left ? request.left_frames : 0;
     auto spec = decoders_.find(decoder);
     if (spec == decoders_.end()) decoder_bucket(decoder, frames);  // throws: unknown decoder
+    if (request.lead_out) request.lead_out->clear();
+    if (spec->second.takes_pitch) return decode_pitched(latents, frames, request, spec->second);
     if (spec->second.window_frames > 0) return decode_windowed(latents, frames, request, spec->second);
     const int per_frame = spec->second.samples_per_frame;
     auto graphs = decoder_graphs_.find(decoder);
@@ -1076,6 +1602,276 @@ std::vector<float> Engine::decode(const std::vector<float>& latents, int64_t fra
     std::vector<float> out(count, 0.0f);
     for (std::size_t i = 0; i < count && start + i < audio.values.size(); ++i) out[i] = std::clamp(audio.values[start + i], -1.0f, 1.0f);
     return out;
+}
+
+std::vector<float> Engine::score_contour(const Bucket& bucket, const std::vector<float>& melody, const std::vector<int64_t>& expanded_ids,
+                                         const std::vector<int>& durations, int64_t voice_id, const std::vector<uint8_t>& latent_mask, int64_t length,
+                                         const std::vector<float>& noise, double follow, bool level) {
+    const int64_t frames = bucket.frames;
+    const std::size_t F = static_cast<std::size_t>(frames), L = static_cast<std::size_t>(length);
+    std::vector<float> padded_melody(F * 3, 0.0f), position(F, 0.0f), x(2 * F, 0.0f), probe(2 * F);
+    std::copy(melody.begin(), melody.end(), padded_melody.begin());
+    std::size_t at = 0;
+    for (int count : durations) {   // frame j of a phone with k frames: j / k
+        for (int j = 0; j < count && at < F; ++j) position[at++] = static_cast<float>(j) / static_cast<float>(count);
+    }
+    for (std::size_t r = 0; r < 2; ++r) std::copy_n(noise.begin() + static_cast<std::ptrdiff_t>(r * L), L, x.begin() + static_cast<std::ptrdiff_t>(r * F));
+    float time = 0.0f;
+    auto velocity = [&](const std::vector<float>& state, float at_time) {
+        time = at_time;
+        return run(bucket.sung_pitch_estimator,
+                   {view(DType::f32, {1, 2, frames}, state.data()), view(DType::f32, {1}, &time), view(DType::i64, {1, frames}, expanded_ids.data()),
+                    view(DType::i64, {1}, &voice_id), view(DType::b8, {1, frames}, latent_mask.data()),
+                    view(DType::f32, {1, frames, 3}, padded_melody.data()), view(DType::f32, {1, frames}, position.data())}).values;
+    };
+    const int steps = sung_pitch_steps_;
+    const float n = static_cast<float>(steps), n2 = static_cast<float>(2 * steps);
+    for (int step = 0; step < steps; ++step) {
+        std::vector<float> a = velocity(x, static_cast<float>(static_cast<double>(step) / steps));
+        if (sung_pitch_heun_) {
+            for (std::size_t i = 0; i < x.size(); ++i) probe[i] = x[i] + a[i] / n;
+            std::vector<float> b = velocity(probe, static_cast<float>(static_cast<double>(step + 1) / steps));
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] = x[i] + (a[i] + b[i]) / n2;
+        } else {
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] = x[i] + a[i] / n;
+        }
+        for (std::size_t r = 0; r < 2; ++r) {
+            for (std::size_t t = 0; t < F; ++t) x[r * F + t] = x[r * F + t] * static_cast<float>(latent_mask[t]);
+        }
+    }
+    // The written note, carried forward through rests; frames before the first note take its value.
+    std::vector<float> out(L * 3, 0.0f);
+    float base = 0.0f;
+    for (std::size_t t = 0; t < L; ++t) {
+        if (melody[t * 3 + 2] > 0.5f) {
+            base = melody[t * 3];
+            break;
+        }
+    }
+    const float scale = static_cast<float>(f0_sung_scale_);
+    if (level || follow != 1.0) {
+        std::vector<float> carried(L, 0.0f);
+        for (std::size_t t = 0; t < L; ++t) {
+            if (melody[t * 3 + 2] > 0.5f) base = melody[t * 3];
+            carried[t] = base;
+        }
+        std::vector<double> offset(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(L));
+        sung_pitch_offset(offset, x.data() + F, melody, carried, follow, level, f0_sung_scale_,
+                          kPitchGlideSeconds * static_cast<double>(sample_rate_) / static_cast<double>(latent_hop_));
+        for (std::size_t t = 0; t < L; ++t) {
+            const bool voiced = x[F + t] > 0.0f && melody[t * 3 + 2] > 0.5f;
+            out[t * 3] = voiced ? static_cast<float>(static_cast<double>(carried[t]) + offset[t] / f0_sung_scale_) : 0.0f;
+            out[t * 3 + 1] = out[t * 3 + 2] = voiced ? 1.0f : 0.0f;
+        }
+        return out;
+    }
+    for (std::size_t t = 0; t < L; ++t) {
+        const bool sounding = melody[t * 3 + 2] > 0.5f;
+        if (sounding) base = melody[t * 3];
+        const bool voiced = x[F + t] > 0.0f && sounding;
+        out[t * 3] = voiced ? base + x[t] / scale : 0.0f;
+        out[t * 3 + 1] = out[t * 3 + 2] = voiced ? 1.0f : 0.0f;
+    }
+    return out;
+}
+
+double sung_pitch_offset(std::vector<double>& offset, const float* voicing, const std::vector<float>& melody, const std::vector<float>& base,
+                         double follow, bool level, double scale, double glide_frames) {
+    const std::size_t L = offset.size();
+    auto sounding = [&](std::size_t t) { return melody[t * 3 + 2] > 0.5f; };
+    double removed = 0.0;
+    if (level && L > 0) {
+        // A note starts where one sounds after a rest, the pitch changes, or the phase inside the note falls back.
+        auto starts = [&](std::size_t t) {
+            return sounding(t) && (t == 0 || !sounding(t - 1) || melody[t * 3] != melody[(t - 1) * 3] || melody[t * 3 + 1] < melody[(t - 1) * 3 + 1]);
+        };
+        std::vector<double> inner, read;
+        for (std::size_t begin = 0; begin < L;) {
+            if (!starts(begin)) {
+                ++begin;
+                continue;
+            }
+            std::size_t end = begin + 1;
+            while (end < L && sounding(end) && !starts(end)) ++end;
+            for (std::size_t t = begin; t < end; ++t) {
+                if (!(voicing[t] > 0.0f)) continue;
+                read.push_back(offset[t]);
+                if (t >= begin + kPitchLevelEdgeFrames && t + kPitchLevelEdgeFrames < end) inner.push_back(offset[t]);
+            }
+            begin = end;
+        }
+        std::vector<double>& chosen = inner.size() >= static_cast<std::size_t>(kPitchLevelMinFrames) ? inner : read;
+        if (chosen.size() >= static_cast<std::size_t>(kPitchLevelMinFrames)) {
+            std::sort(chosen.begin(), chosen.end());
+            const std::size_t middle = chosen.size() / 2;
+            removed = chosen.size() % 2 ? chosen[middle] : (chosen[middle - 1] + chosen[middle]) * 0.5;
+            for (double& value : offset) value -= removed;
+        }
+    }
+    if (follow != 1.0) {
+        for (double& value : offset) value *= follow;
+        const double pi = 3.14159265358979323846;
+        for (std::size_t change = 1; change < L; ++change) {   // frame `change` is the first of the new note
+            if (base[change] == base[change - 1]) continue;
+            const double step = (static_cast<double>(base[change]) - static_cast<double>(base[change - 1])) * scale;
+            for (std::size_t t = 0; t < L; ++t) {
+                const double u = std::clamp((static_cast<double>(t) - (static_cast<double>(change) - 0.5)) / glide_frames + 0.5, 0.0, 1.0);
+                offset[t] += (1.0 - follow) * step * (0.5 - 0.5 * std::cos(pi * u) - (t >= change ? 1.0 : 0.0));
+            }
+        }
+    }
+    return removed;
+}
+
+std::vector<float> Engine::decode_pitched(const std::vector<float>& latents, int64_t frames, const DecodeRequest& request, const DecoderSpec& spec) {
+    const int64_t left_frames = request.left ? request.left_frames : 0;
+    if (!request.pitch || static_cast<int64_t>(request.pitch->size()) != frames) {
+        throw std::invalid_argument("The " + spec.name + " decoder needs the pitch of the " + std::to_string(frames) + " frames it decodes");
+    }
+    if (left_frames > 0 && (!request.left_pitch || static_cast<int64_t>(request.left_pitch->size()) != left_frames)) {
+        throw std::invalid_argument("The " + spec.name + " decoder needs the pitch of its left context frames");
+    }
+    if (spec.window_frames > 0) return decode_pitched_windowed(latents, frames, request, spec);
+    const std::vector<std::pair<int64_t, std::string>>& graphs = decoder_graphs_.at(spec.name);
+    const int64_t max_frames = graphs.empty() ? buckets_.back().frames : graphs.back().first;
+    if (frames > max_frames) {
+        throw OverlongError(std::to_string(frames) + " latent frames to decode, but the " + spec.name + " decoder supports at most " +
+                            std::to_string(max_frames) + ".");
+    }
+    int64_t context = std::min<int64_t>(left_frames, decode_context_);
+    context = std::max<int64_t>(0, std::min(context, max_frames - 1 - frames));
+    const int64_t joined = context + frames;
+    const auto [bucket_frames, component] = decoder_bucket(spec.name, joined);
+    const std::size_t F = static_cast<std::size_t>(bucket_frames), D = static_cast<std::size_t>(latent_dim_), J = static_cast<std::size_t>(joined);
+    const std::size_t hop = static_cast<std::size_t>(spec.samples_per_frame);
+    std::vector<float> padded(D * F, 0.0f);
+    for (std::size_t d = 0; d < D; ++d) {
+        for (int64_t t = 0; t < context; ++t) {
+            padded[d * F + static_cast<std::size_t>(t)] =
+                (*request.left)[d * static_cast<std::size_t>(left_frames) + static_cast<std::size_t>(left_frames - context + t)];
+        }
+        std::copy_n(latents.begin() + static_cast<std::ptrdiff_t>(d * static_cast<std::size_t>(frames)), static_cast<std::size_t>(frames),
+                    padded.begin() + static_cast<std::ptrdiff_t>(d * F + static_cast<std::size_t>(context)));
+    }
+    std::vector<uint8_t> mask(F, 0);
+    std::fill_n(mask.begin(), J, uint8_t{1});
+    // The block pitch is read off the joined curve, so the target's first block continues from the context's last frame; past
+    // the valid frames the last block's pitch is held and the noise is zero (the graph ignores both).
+    std::vector<float> curve;
+    curve.reserve(J);
+    for (int64_t t = left_frames - context; t < left_frames; ++t) curve.push_back((*request.left_pitch)[static_cast<std::size_t>(t)]);
+    curve.insert(curve.end(), request.pitch->begin(), request.pitch->end());
+    const std::vector<float> blocks = request.sung ? sung_block_f0(curve) : speech_block_f0(curve);
+    std::vector<float> f0(2 * F, blocks.empty() ? 0.0f : blocks.back());
+    std::copy(blocks.begin(), blocks.end(), f0.begin());
+    std::vector<float> noise(F * hop, 0.0f);
+    const int64_t samples = static_cast<int64_t>(J * hop);
+    if (decoder_noise_) {
+        decoder_noise_(request.chunk_index, request.seed.value_or(0), request.seed.has_value(), samples, noise.data());
+    } else {
+        std::random_device entropy;
+        const uint64_t seed = request.noise_seed ? *request.noise_seed : (static_cast<uint64_t>(entropy()) << 32) ^ entropy();
+        gaussian_noise(seed ^ kDecoderNoiseSalt, samples, 1.0f, noise.data());
+    }
+    GraphOutput audio = run(component, {view(DType::f32, {1, latent_dim_, bucket_frames}, padded.data()), view(DType::b8, {1, bucket_frames}, mask.data()),
+                                        view(DType::f32, {1, 2 * bucket_frames}, f0.data()),
+                                        view(DType::f32, {1, static_cast<int64_t>(F * hop)}, noise.data())});
+    const std::size_t start = static_cast<std::size_t>(context) * hop, count = static_cast<std::size_t>(frames) * hop;
+    if (request.lead_out) {
+        const std::size_t before = std::min(static_cast<std::size_t>(std::max<int64_t>(request.lead_samples, 0)), start);
+        for (std::size_t i = start - before; i < start && i < audio.values.size(); ++i) request.lead_out->push_back(std::clamp(audio.values[i], -1.0f, 1.0f));
+    }
+    std::vector<float> out(count, 0.0f);
+    for (std::size_t i = 0; i < count && start + i < audio.values.size(); ++i) out[i] = std::clamp(audio.values[start + i], -1.0f, 1.0f);
+    return out;
+}
+
+float carried_phase_block(const std::vector<float>& blocks, std::size_t block, double step) {
+    const std::size_t n = blocks.size();
+    double wanted = 0.0;
+    for (std::size_t i = 0; i < block + 2; ++i) {   // the phase increments before block + 2, each mod 1 (as the graph adds them)
+        const double a = i == 0 ? blocks[0] : blocks[i - 1], b = i < n ? blocks[i] : blocks[n - 1];
+        const double increment = (a + b) * step;
+        wanted += increment - std::floor(increment);
+    }
+    wanted -= (static_cast<double>(blocks[0]) + static_cast<double>(blocks[block + 1])) * step;
+    wanted -= std::floor(wanted);
+    const double turns = std::round(static_cast<double>(blocks[block]) * 2.0 * step - wanted);
+    return static_cast<float>((wanted + turns) / (2.0 * step));
+}
+
+std::vector<float> Engine::decode_pitched_windowed(const std::vector<float>& latents, int64_t frames, const DecodeRequest& request,
+                                                   const DecoderSpec& spec) {
+    const auto [window, component] = decoder_bucket(spec.name, spec.window_frames);
+    const int64_t overlap = spec.window_context;
+    // The sequence: up to decode_context frames of left context, then the target, with its pitch curve and one noise draw for
+    // the whole of it (the draw one whole decode takes); windows are cut as decode_windowed cuts them, and each window's first
+    // block of pitch carries the harmonic phase in (carried_phase_block).
+    const int64_t left_frames = request.left ? request.left_frames : 0;
+    const int64_t context = std::min<int64_t>(left_frames, decode_context_);
+    const int64_t total = context + frames;
+    const std::size_t D = static_cast<std::size_t>(latent_dim_), T = static_cast<std::size_t>(total), Wf = static_cast<std::size_t>(window);
+    const std::size_t hop = static_cast<std::size_t>(spec.samples_per_frame);
+    std::vector<float> sequence(D * T);
+    for (std::size_t d = 0; d < D; ++d) {
+        for (int64_t t = 0; t < context; ++t) {
+            sequence[d * T + static_cast<std::size_t>(t)] =
+                (*request.left)[d * static_cast<std::size_t>(left_frames) + static_cast<std::size_t>(left_frames - context + t)];
+        }
+        std::copy_n(latents.begin() + static_cast<std::ptrdiff_t>(d * static_cast<std::size_t>(frames)), static_cast<std::size_t>(frames),
+                    sequence.begin() + static_cast<std::ptrdiff_t>(d * T + static_cast<std::size_t>(context)));
+    }
+    std::vector<float> curve;
+    curve.reserve(T);
+    for (int64_t t = left_frames - context; t < left_frames; ++t) curve.push_back((*request.left_pitch)[static_cast<std::size_t>(t)]);
+    curve.insert(curve.end(), request.pitch->begin(), request.pitch->end());
+    const std::vector<float> blocks = request.sung ? sung_block_f0(curve) : speech_block_f0(curve);
+    std::vector<float> noise(T * hop, 0.0f);
+    const int64_t samples = static_cast<int64_t>(T * hop);
+    if (decoder_noise_) {
+        decoder_noise_(request.chunk_index, request.seed.value_or(0), request.seed.has_value(), samples, noise.data());
+    } else {
+        std::random_device entropy;
+        const uint64_t seed = request.noise_seed ? *request.noise_seed : (static_cast<uint64_t>(entropy()) << 32) ^ entropy();
+        gaussian_noise(seed ^ kDecoderNoiseSalt, samples, 1.0f, noise.data());
+    }
+    const double step = static_cast<double>(hop) / 4.0 / static_cast<double>(sample_rate_);   // half a block of samples, in seconds
+    const int64_t lead = std::max<int64_t>(request.lead_out ? request.lead_samples : 0, 0);
+    const int64_t before = std::min<int64_t>(context, (lead + static_cast<int64_t>(hop) - 1) / static_cast<int64_t>(hop));
+    const int64_t begin = context - before;
+    std::vector<float> out(static_cast<std::size_t>(total - begin) * hop, 0.0f), padded(D * Wf), f0(2 * Wf), window_noise(Wf * hop);
+    std::vector<uint8_t> mask(Wf);
+    for (int64_t start = begin; start < total;) {
+        const int64_t from = std::max<int64_t>(0, std::min(start - overlap, total - window));
+        const int64_t to = std::min(total, from + window);
+        const int64_t keep = to == total ? total : to - overlap;  // > start: window > 2 * context (load_decoder_windows)
+        const std::size_t valid = static_cast<std::size_t>(to - from);
+        std::fill(padded.begin(), padded.end(), 0.0f);
+        for (std::size_t d = 0; d < D; ++d) {
+            std::copy_n(sequence.begin() + static_cast<std::ptrdiff_t>(d * T + static_cast<std::size_t>(from)), valid,
+                        padded.begin() + static_cast<std::ptrdiff_t>(d * Wf));
+        }
+        std::fill(mask.begin(), mask.end(), uint8_t{0});
+        std::fill_n(mask.begin(), valid, uint8_t{1});
+        std::fill(f0.begin(), f0.end(), blocks[2 * static_cast<std::size_t>(to) - 1]);
+        std::copy_n(blocks.begin() + static_cast<std::ptrdiff_t>(2 * from), 2 * valid, f0.begin());
+        if (from > 0) f0[0] = carried_phase_block(blocks, 2 * static_cast<std::size_t>(from), step);
+        std::fill(window_noise.begin(), window_noise.end(), 0.0f);
+        std::copy_n(noise.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(from) * hop), valid * hop, window_noise.begin());
+        GraphOutput audio = run(component, {view(DType::f32, {1, latent_dim_, window}, padded.data()), view(DType::b8, {1, window}, mask.data()),
+                                            view(DType::f32, {1, 2 * window}, f0.data()),
+                                            view(DType::f32, {1, static_cast<int64_t>(Wf * hop)}, window_noise.data())});
+        const std::size_t first = static_cast<std::size_t>(start - from) * hop, last = static_cast<std::size_t>(keep - from) * hop;
+        const std::size_t at = static_cast<std::size_t>(start - begin) * hop;
+        for (std::size_t i = first; i < last && i < audio.values.size(); ++i) out[at + i - first] = std::clamp(audio.values[i], -1.0f, 1.0f);
+        start = keep;
+    }
+    const std::size_t split = static_cast<std::size_t>(before) * hop;
+    if (request.lead_out) {
+        const std::size_t taken = std::min(static_cast<std::size_t>(lead), split);
+        request.lead_out->assign(out.begin() + static_cast<std::ptrdiff_t>(split - taken), out.begin() + static_cast<std::ptrdiff_t>(split));
+    }
+    return std::vector<float>(out.begin() + static_cast<std::ptrdiff_t>(split), out.end());
 }
 
 std::vector<float> Engine::decode_windowed(const std::vector<float>& latents, int64_t frames, const DecodeRequest& request, const DecoderSpec& spec) {

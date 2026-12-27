@@ -1,6 +1,7 @@
 #include "scyllasband_speech_stream.h"
 
 #include "scyllasband_noise.h"
+#include "scyllasband_events.h"
 #include "scyllasband_text.h"
 
 #include <algorithm>
@@ -32,6 +33,7 @@ const std::set<std::string> kSentenceEnd = {"<end_stmt>", "<end_question>", "<en
 const std::set<std::string> kClausePause = {"<pause_comma>", "<pause_semicolon>", "<pause_colon>", "<pause_dash>"};
 constexpr std::size_t kWindowPhones = 200;      // phones measured ahead to choose a target's end; past the trained maximum at any speed
 constexpr std::size_t kFirstWindowPhones = 48;  // the first target looks only this far ahead at first, so little text is phonemized early
+constexpr double kPi = 3.141592653589793;
 constexpr double kFillShare = 0.5;              // a later target prefers a sentence end in the upper half of the trained range
 
 // A sentence end, a paragraph or record end, or the end of the chain: where the first target prefers to stop.
@@ -46,6 +48,176 @@ int64_t total_frames(const std::vector<int>& durations) {
     int64_t frames = 0;
     for (int value : durations) frames += value;
     return frames;
+}
+
+// Alignment words carry G2P positions and optional source labels. Never
+// assign a text label by proportional interpolation when the counts differ.
+struct AlignmentWord {
+    std::size_t phone_start;
+    int record_index;
+    std::string sentence_id;
+    std::optional<std::string> text;
+};
+
+int vrm_code(const std::string& phone) {
+    // Match the existing Python VRM-1 vowel layer (not a full facial rig).
+    const auto value = unicode::decode(phone);
+    if (value.size() == 1) {
+        const char32_t c = value.front();
+        if (std::u32string_view(U"aæɐɑɒʌ").find(c) != std::u32string_view::npos) return 1;
+        if (std::u32string_view(U"ɪɛəɚɜᵻ").find(c) != std::u32string_view::npos) return 2;
+        if (std::u32string_view(U"uʊɯ").find(c) != std::u32string_view::npos) return 3;
+        if (std::u32string_view(U"ieyøœ").find(c) != std::u32string_view::npos) return 4;
+        if (std::u32string_view(U"oɔ").find(c) != std::u32string_view::npos) return 5;
+        if (std::u32string_view(U"bcdfhjklmnprstvwxyzçðŋɗɟɡɣɲɹɾʁʃʎʐʒʔʝβθ124567ˈˌː̩̪̃ʲ").find(c) != std::u32string_view::npos) return 0;
+    }
+    if (phone == "<sil>" || phone == "<pad>" || phone == "<unk>" || phone == "<ellipsis>" ||
+        phone.rfind("<pause_", 0) == 0 || phone.rfind("<end_", 0) == 0) return 0;
+    return -1;
+}
+
+// OVR channel order follows Meta's 15-viseme interface. Extended IPA
+// categories are local heuristic choices; acoustic tone tokens are neutral.
+int ovr_code(const std::string& phone) {
+    if (vrm_code(phone) < 0) return -1;
+    const auto value = unicode::decode(phone);
+    if (value.size() != 1) return 0;
+    static constexpr std::u32string_view classes[] = {
+        U"hʔ124567ˈˌː̩̪̃ʲ", U"pbm", U"fvβ", U"θð", U"tdɗɾ", U"kgɡŋcɟxɣ",
+        U"ʃʒçʐʝ", U"sz", U"nlɲʎ", U"rɹʁɚɜ", U"aɐɑɒʌə", U"æɛeœ",
+        U"iɪjᵻ", U"oɔø", U"uʊɯwy"
+    };
+    for (int i = 0; i < 15; ++i)
+        if (classes[i].find(value.front()) != std::u32string_view::npos) return i;
+    return -1;
+}
+
+// Ordered pose vectors. ARKit and Live2D weights are deliberately simple
+// local presets, not facial capture predictions. Every event is a full
+// replacement vector so consumers never accidentally retain stale weights.
+struct MouthTrack {
+    std::vector<std::string> channels;
+    Json::Array events;
+    std::vector<double> previous;
+    bool valid = true;
+
+    void append(int64_t end, std::vector<double> values) {
+        if (!events.empty() && values == previous) {
+            events.back() = Json(Json::Array{Json(end), Json::array_of(values)});
+        } else {
+            events.emplace_back(Json::Array{Json(end), Json::array_of(values)});
+            previous = std::move(values);
+        }
+    }
+    Json finish() {
+        if (!valid) return Json();
+        Json out{Json::Object{}};
+        out.set("channels", Json::array_of(channels));
+        out.set("events", Json(std::move(events)));
+        return out;
+    }
+};
+
+std::vector<double> arkit_pose(int code) {
+    // jawOpen, mouthClose, mouthFunnel, mouthPucker, stretch L/R,
+    // press L/R, mouthRollLower. Symmetric mouth-only controls.
+    static constexpr int poses[15][9] = {
+        {0,0,0,0,0,0,0,0,0}, {6,65,0,0,0,0,70,70,0}, {12,0,0,0,12,12,0,0,70},
+        {18,0,0,0,18,18,0,0,0}, {20,0,0,0,10,10,0,0,0}, {28,0,0,0,0,0,0,0,0},
+        {24,0,38,20,0,0,0,0,0}, {12,0,0,0,38,38,0,0,0}, {22,0,0,0,10,10,0,0,0},
+        {24,0,22,18,0,0,0,0,0}, {82,0,0,0,4,4,0,0,0}, {48,0,0,0,55,55,0,0,0},
+        {26,0,0,0,65,65,0,0,0}, {58,0,78,18,0,0,0,0,0}, {24,0,38,82,0,0,0,0,0}
+    };
+    std::vector<double> out;
+    for (int value : poses[code]) out.push_back(value / 100.0);
+    return out;
+}
+
+std::vector<double> live2d_pose(int code) {
+    // Mouth opening and mouth form; negative form approximates rounding
+    // on a conventionally rigged model, not a universal Cubism geometry.
+    static constexpr int poses[15][2] = {
+        {0,0}, {0,0}, {10,15}, {20,15}, {20,10}, {30,0},
+        {25,-25}, {12,40}, {22,10}, {25,-20}, {85,0},
+        {50,55}, {28,70}, {60,-65}, {28,-85}
+    };
+    return {poses[code][0]/100.0, poses[code][1]/100.0};
+}
+
+Json build_alignment(const std::vector<std::string>& phones, const std::vector<int>& durations,
+                     const std::vector<AlignmentWord>& words, int hop, int64_t start, int64_t pause, int64_t end, uint32_t profiles) {
+    if (phones.size() != durations.size() || hop <= 0 || pause < 0 || end < start || pause > end - start)
+        throw std::logic_error("Invalid alignment timing");
+    std::vector<int64_t> offsets{start + pause};
+    Json::Array phone_intervals, word_intervals, visemes;
+    int last_code = -1;
+    bool supported = true;
+    MouthTrack ovr{{"sil","PP","FF","TH","DD","kk","CH","SS","nn","RR","aa","E","ih","oh","ou"}};
+    MouthTrack arkit{{"jawOpen","mouthClose","mouthFunnel","mouthPucker","mouthStretchLeft","mouthStretchRight",
+                       "mouthPressLeft","mouthPressRight","mouthRollLower"}};
+    MouthTrack live2d{{"ParamMouthOpenY","ParamMouthForm"}};
+    auto emit_profiles = [&](int64_t to, int code) {
+        if (!profiles) return;
+        if (code < 0) { ovr.valid = arkit.valid = live2d.valid = false; return; }
+        if (profiles & 1) {
+            std::vector<double> values(15, 0);
+            values[static_cast<std::size_t>(code)] = 1;
+            ovr.append(to, std::move(values));
+        }
+        if (profiles & 2) arkit.append(to, arkit_pose(code));
+        if (profiles & 4) live2d.append(to, live2d_pose(code));
+    };
+    auto emit_viseme = [&](int64_t to, int code) {
+        if (code < 0) { supported = false; return; }
+        if (last_code == code) visemes.back() = Json(Json::Array{Json(to), Json(code)});
+        else visemes.emplace_back(Json::Array{Json(to), Json(code)});
+        last_code = code;
+    };
+    if (pause) { emit_viseme(start + pause, 0); emit_profiles(start + pause, 0); }
+    for (std::size_t i = 0; i < phones.size(); ++i) {
+        const auto from = offsets.back();
+        if (durations[i] < 0 || static_cast<int64_t>(durations[i]) > (end - from) / hop)
+            throw std::logic_error("Phone durations exceed decoded audio");
+        const auto to = from + static_cast<int64_t>(durations[i]) * hop;
+        offsets.push_back(to);
+        phone_intervals.emplace_back(Json::Array{Json(from), Json(to)});
+        const int code = vrm_code(phones[i]);
+        if (code < 0 || (is_non_acoustic_modifier(phones[i]) && durations[i] != 0)) supported = false;
+        if (to > from) emit_viseme(to, code);
+        if (profiles) {
+            const int pose = ovr_code(phones[i]);
+            if (pose < 0 || (is_non_acoustic_modifier(phones[i]) && durations[i] != 0))
+                ovr.valid = arkit.valid = live2d.valid = false;
+            if (to > from) emit_profiles(to, pose);
+        }
+    }
+    if (offsets.back() != end) throw std::logic_error("Phone durations do not cover decoded audio");
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const auto first = words[i].phone_start;
+        auto last = i + 1 < words.size() ? words[i + 1].phone_start : phones.size();
+        if (first >= last || last > phones.size()) throw std::logic_error("Invalid G2P word positions");
+        while (last > first && (phones[last - 1] == kSilencePhone || is_punctuation_phone(phones[last - 1]))) --last;
+        if (last == first) continue;
+        Json word{Json::Object{}};
+        word.set("phone_start", Json(first));
+        word.set("phone_end", Json(last));
+        word.set("sample_start", Json(offsets[first]));
+        word.set("sample_end", Json(offsets[last]));
+        word.set("record_index", Json(words[i].record_index));
+        word.set("sentence_id", Json(words[i].sentence_id));
+        word.set("text", words[i].text ? Json(*words[i].text) : Json());
+        word_intervals.push_back(std::move(word));
+    }
+    Json result{Json::Object{}};
+    result.set("version", Json(1));
+    result.set("hop", Json(hop));
+    result.set("phones", Json(std::move(phone_intervals)));
+    result.set("words", Json(std::move(word_intervals)));
+    result.set("vrm1", supported ? Json(std::move(visemes)) : Json());
+    if (profiles & 1) result.set("ovr", ovr.finish());
+    if (profiles & 2) result.set("arkit", arkit.finish());
+    if (profiles & 4) result.set("live2d", live2d.finish());
+    return result;
 }
 
 // One plan sentence in its chain's phone stream.
@@ -88,6 +260,7 @@ public:
         if (following != nullptr) following_ = following;
     }
     bool continues() const { return previous_ != nullptr; }
+    bool continued() const { return following_ != nullptr; }
 
     // The last `count` context phones of this chain (already spoken), reaching into the chains before it.
     std::vector<int64_t> context_tail(std::size_t count) const {
@@ -165,7 +338,7 @@ public:
     }
 
     // A plan chunk describing the target: its sentences' ids and text (part of a sentence gets `id.n`).
-    PlanChunk target_chunk(std::size_t start, std::size_t end) {
+    PlanChunk target_chunk(std::size_t start, std::size_t end, std::vector<AlignmentWord>* alignment = nullptr) {
         std::vector<std::string> labels, texts;
         const Piece* last = nullptr;
         for (Piece& piece : pieces_) {
@@ -174,6 +347,15 @@ public:
             std::vector<std::size_t> inside;
             for (std::size_t i = 0; i < piece.word_phones.size(); ++i) {
                 if (start < piece.word_phones[i] && piece.word_phones[i] < end) inside.push_back(i);
+            }
+            if (alignment) {
+                const auto words = unicode::split_whitespace(unicode::decode(piece.chunk->text));
+                for (const auto i : inside) {
+                    std::optional<std::string> label;
+                    if (words.size() == piece.word_phones.size()) label = unicode::encode(words[i]);
+                    alignment->push_back({piece.word_phones[i] - start, piece.chunk->record_index,
+                                          piece.chunk->chunk_id, std::move(label)});
+                }
             }
             if (inside.size() == piece.word_phones.size()) {
                 labels.push_back(piece.chunk->chunk_id);
@@ -279,7 +461,7 @@ struct Target {
 
 // The next target of `stream` from `start`: its end, sentence and durations. `style`: the style row the durations are predicted for.
 Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool first, const DeliveryTensors& delivery, double speed,
-                   int64_t style) {
+                   int64_t style, double punctuation_pause_ms) {
     const int64_t shortest = engine.min_target_frames(), longest = engine.max_target_frames();
     const int64_t voice = engine.voice_index(stream.front().voice), language = engine.language_index(stream.front().language);
     std::map<std::size_t, Target> measured;  // the window's measurement is reused when the chosen end is the same silence
@@ -287,7 +469,9 @@ Target next_target(Engine& engine, ChainStream& stream, std::size_t start, bool 
         auto found = measured.find(end);
         if (found != measured.end()) return found->second;
         Target target{end, stream.sentence(start, end), {}};
-        target.durations = engine.durations(target.sentence, voice, language, delivery, speed, style);
+        target.durations = enforce_punctuation_pause_floor(target.sentence.phones,
+            engine.durations(target.sentence, voice, language, delivery, speed, style),
+            punctuation_pause_ms, speed, engine.sample_rate(), engine.latent_hop());
         measured.emplace(end, target);
         return target;
     };
@@ -379,17 +563,18 @@ DeliveryTensors style_delivery(const Engine& engine, const std::string& style, c
     DeliveryTensors delivery = engine.delivery_tensors(chunk.voice, chunk.delivery, resolved);
     if (engine.speech_style(style).second) return delivery;
     std::string given;
+    const bool paced = chunk.delivery.controls[1].has_value() && engine.style_pace_scales();
     for (std::size_t i = 0; i < 2; ++i) {
-        if (chunk.delivery.controls[i]) given += (given.empty() ? "" : " and ") + std::string(kDeliveryControls[i]);
+        if (chunk.delivery.controls[i] && !(i == 1 && paced)) given += (given.empty() ? "" : " and ") + std::string(kDeliveryControls[i]);
     }
     if (!given.empty()) {
         throw std::invalid_argument("Style '" + unicode::encode(unicode::lower(unicode::strip(unicode::decode(style)))) +
                                     "' was trained without intensity and pace; leave " + given + " unset (a pitch shift is fine)");
     }
-    std::fill(std::begin(delivery.present), std::end(delivery.present), uint8_t{0});
+    engine.without_controls(delivery, chunk.voice, paced);
     if (resolved) {
         resolved->set("intensity", Json());
-        resolved->set("pace", Json());
+        if (!paced) resolved->set("pace", Json());
     }
     return delivery;
 }
@@ -438,13 +623,52 @@ Json synthesize_stream(Engine& engine, const SynthesisOptions& options, const st
     return synthesize_plan_stream(engine, plan_text(engine, options), options, emit, chunk_noise);
 }
 
+int64_t JoinBlend::push(const std::vector<float>& lead, std::vector<float>& audio) {
+    const std::size_t carried = held_.size();
+    std::vector<float> out;
+    out.reserve(carried + audio.size());
+    if (carried > 0 && lead.size() >= carried) {
+        out.assign(lead.end() - static_cast<std::ptrdiff_t>(carried), lead.end());
+        const std::size_t span = std::min(static_cast<std::size_t>(fade_), carried);
+        for (std::size_t i = 0; i < span; ++i) {
+            const double angle = span > 1 ? (kPi / 2.0) * static_cast<double>(i) / static_cast<double>(span - 1) : 0.0;
+            out[i] = static_cast<float>(static_cast<double>(held_[i]) * std::cos(angle) + static_cast<double>(out[i]) * std::sin(angle));
+        }
+    } else if (carried > 0) {
+        out = held_;
+        fade_out(out);
+    }
+    const std::size_t keep = std::min(static_cast<std::size_t>(std::max<int64_t>(hold_, 0)), audio.size());
+    out.insert(out.end(), audio.begin(), audio.end() - static_cast<std::ptrdiff_t>(keep));
+    held_.assign(audio.end() - static_cast<std::ptrdiff_t>(keep), audio.end());
+    audio = std::move(out);
+    return static_cast<int64_t>(carried);
+}
+
+void JoinBlend::finish(std::vector<float>& audio) {
+    fade_out(held_);
+    audio.insert(audio.end(), held_.begin(), held_.end());
+    held_.clear();
+}
+
+void JoinBlend::fade_out(std::vector<float>& out) const {
+    const std::size_t span = std::min(static_cast<std::size_t>(std::max<int64_t>(fade_, 0)), out.size());
+    for (std::size_t i = 0; i < span; ++i) {
+        const double angle = span > 1 ? kPi * static_cast<double>(i) / static_cast<double>(span - 1) : 0.0;
+        out[out.size() - span + i] *= static_cast<float>(0.5 + 0.5 * std::cos(angle));
+    }
+}
+
 Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOptions& options, const std::function<bool(const StreamEvent&)>& emit,
                             const ChunkNoiseFn& chunk_noise) {
     const StreamSettings settings = stream_settings(engine, options);
     if (plan.chunks.empty()) throw std::invalid_argument("Nothing to speak: the text has no words");
-    // Every chain's delivery is checked against the style (rap takes no intensity or pace) before anything is spoken.
+    // Every chain's delivery is checked against the style (rap takes no intensity, and a pace only as a length scale the bundle declares) before anything is spoken.
     for (const PlanChunk& chunk : plan.chunks) style_delivery(engine, options.style, chunk);
     const int64_t mode = engine.speech_style(options.style).first;  // the style's row, for the duration, pitch and flow graphs
+    const std::string style_name = unicode::encode(unicode::lower(unicode::strip(unicode::decode(options.style))));
+    const bool edges = engine.edge_silence_rule() && engine.edge_silence_rule()->styles.count(style_name.empty() ? "spoken" : style_name) &&
+                       options.edge_silence.value_or(engine.edge_silence_rule()->on_by_default);
     const auto started = std::chrono::steady_clock::now();
     const int chunk_count = static_cast<int>(plan.chunks.size());
     auto send = [&](StreamEvent event) {
@@ -455,7 +679,14 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
 
     const std::size_t D = static_cast<std::size_t>(engine.latent_dim());
     const int64_t keep = std::max(engine.prefix_frames(), engine.decode_context());
+    // A speech decoder that takes pitch: the targets of a passage are joined through JoinBlend.
+    std::optional<JoinBlend> blend;
+    if (engine.decoders().at(engine.default_decoder()).takes_pitch) {
+        const double rate = static_cast<double>(engine.sample_rate());
+        blend.emplace(std::llround(rate * JoinBlend::kHoldMs / 1000.0), std::llround(rate * JoinBlend::kFadeMs / 1000.0));
+    }
     int spoken = 0;
+    int64_t sample_offset = 0;
     std::string previous_chain;   // the chain of the previous spoken target
     std::optional<double> first_audio_ms;
     Json chunk_metadata{Json::Array{}};
@@ -480,6 +711,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
     }
     std::vector<float> tail;  // [D, tail_frames]: the passage's last latents, the next target's prefix and decode context
     int64_t tail_frames = 0;
+    std::vector<float> pitch_tail;    // [tail_frames]: the pitch of the frames in `tail`, for a decoder that takes pitch
     std::vector<float> contour_tail;  // v5: [2, contour_frames], the pitch contour rendered so far in this passage
     int64_t contour_frames = 0;
     const int64_t contour_keep = engine.pitch_prefix_width();
@@ -489,14 +721,16 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
         const DeliveryTensors delivery = style_delivery(engine, options.style, stream.front(), &resolved);
         if (!stream.continues()) {  // a new voice or language, or a requested pause: nothing carries over
             tail.clear();
+            pitch_tail.clear();
             tail_frames = 0;
             contour_tail.clear();
             contour_frames = 0;
         }
         std::size_t start = 0;
         while (true) {
-            Target target = next_target(engine, stream, start, spoken == 0, delivery, options.speed, mode);
-            const PlanChunk chunk = stream.target_chunk(start, target.end);
+            Target target = next_target(engine, stream, start, spoken == 0, delivery, options.speed, mode, options.punctuation_pause_ms);
+            std::vector<AlignmentWord> words;
+            const PlanChunk chunk = stream.target_chunk(start, target.end, blend ? nullptr : &words);
             const std::optional<uint64_t> seed = options.seed ? std::optional<uint64_t>(*options.seed + static_cast<uint64_t>(chunk.index)) : std::nullopt;
             send(StreamEvent{StreamEvent::kChunkStarted, &chunk, 0, nullptr, chunk.to_json()});
 
@@ -529,6 +763,7 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             request.pitch_prefix = &contour_tail;
             request.pitch_prefix_frames = contour_frames;
             request.mode = mode;
+            request.creak_rule = options.creak_rule;
             SentenceResult result = engine.synthesize_sentence(target.sentence, request);
             if (contour_keep > 0 && !result.contour.empty()) {
                 const int64_t joined = contour_frames + result.frames, kept_contour = std::min(joined, contour_keep);
@@ -549,11 +784,40 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             decode.language = chunk.language;
             decode.left = &tail;
             decode.left_frames = tail_frames;
+            decode.pitch = result.pitch.empty() ? nullptr : &result.pitch;
+            decode.left_pitch = &pitch_tail;
+            decode.noise_seed = draw_seed;   // the decoder's noise, where it takes one: a draw of its own from the target's seed
+            decode.seed = seed;
+            decode.chunk_index = chunk.index;
+            std::vector<float> lead;
+            if (blend && tail_frames > 0) {
+                decode.lead_samples = blend->lead();
+                decode.lead_out = &lead;
+            }
             std::vector<float> audio = engine.decode(result.latents, result.frames, decode);
+            // The edge-silence rule: the request's opening silence is faded on its first target, its closing silence on its last.
+            Json edged;
+            const bool closing = edges && owned.get() == streams.back().get() && stream.at_end(target.end);
+            if (edges && (spoken == 0 || closing)) {
+                const auto [lead_samples, tail_samples] = edge_silence(audio, target.sentence.phones, result.durations, spoken == 0, closing,
+                                                                       engine.edge_silence_rule()->ramp, engine.latent_hop());
+                edged = Json{Json::Object{}};
+                edged.set("lead_samples", Json(lead_samples));
+                edged.set("tail_samples", Json(tail_samples));
+            }
             // pause_ms of silence where the voice, language or delivery changes (a new chain), as streaming.py adds it.
+            std::size_t pause = 0;
             if (!previous_chain.empty() && previous_chain != chunk.chain_id && options.pause_ms > 0.0) {
-                const std::size_t pause = static_cast<std::size_t>(static_cast<double>(engine.sample_rate()) * options.pause_ms / 1000.0);
+                pause = static_cast<std::size_t>(static_cast<double>(engine.sample_rate()) * options.pause_ms / 1000.0);
                 audio.insert(audio.begin(), pause, 0.0f);
+            }
+            Json joined_at;
+            if (blend) {   // the end of the previous target first, then this one's audio without its own end
+                const int64_t carried = blend->push(lead, audio);
+                if (stream.at_end(target.end) && !stream.continued()) blend->finish(audio);   // the passage ends: nothing is decoded after it
+                joined_at = Json{Json::Object{}};
+                joined_at.set("lead_samples", Json(carried));
+                joined_at.set("held_samples", Json(blend->lead()));
             }
             previous_chain = chunk.chain_id;
             const int64_t joined_frames = tail_frames + result.frames, kept = std::min(joined_frames, keep);
@@ -566,6 +830,10 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
                                              : result.latents[d * static_cast<std::size_t>(result.frames) + static_cast<std::size_t>(source - tail_frames)];
                 }
             }
+            if (!result.pitch.empty()) {
+                pitch_tail.insert(pitch_tail.end(), result.pitch.begin(), result.pitch.end());
+                pitch_tail.erase(pitch_tail.begin(), pitch_tail.end() - static_cast<std::ptrdiff_t>(kept));
+            }
             tail = std::move(next_tail);
             tail_frames = kept;
             ++spoken;
@@ -574,8 +842,34 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
             metadata.set("chunk", chunk.to_json());
             for (const auto& [key, value] : result.metadata.items()) metadata.set(key, value);
             metadata.set("seed", seed ? Json(static_cast<int64_t>(*seed)) : Json());
+            if (!edged.is_null()) metadata.set("edge_silence", edged);
+            if (!joined_at.is_null()) metadata.set("join", joined_at);
             metadata.set("delivery", resolved);
             metadata.set("first_audio_ms", Json(round1(*first_audio_ms)));
+            if (options.punctuation_pause_ms > 0) metadata.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
+            const auto sample_end = sample_offset + static_cast<int64_t>(audio.size());
+            metadata.set("sample_start", Json(sample_offset));
+            metadata.set("sample_end", Json(sample_end));
+            // A joined decoder's audio event may contain a previous target's tail.
+            // Do not invent phone offsets for that event. The frame-exact decoder
+            // path can report real alignment, including non-frame chain pauses.
+            if (!blend) {
+                metadata.set("pause_samples", Json(pause));
+                metadata.set("speech_sample_start", Json(sample_offset + static_cast<int64_t>(pause)));
+                if (total_frames(result.durations) * engine.latent_hop() == static_cast<int64_t>(audio.size() - pause)) {
+                    try {
+                        metadata.set("alignment", build_alignment(target.sentence.phones, result.durations, words,
+                            engine.latent_hop(), sample_offset, static_cast<int64_t>(pause), sample_end, options.viseme_profiles));
+                    } catch (const std::logic_error&) {
+                        metadata.set("alignment_unavailable", Json("inconsistent_phone_timeline"));
+                    }
+                } else {
+                    metadata.set("alignment_unavailable", Json("decoder_length_mismatch"));
+                }
+            } else {
+                metadata.set("alignment_unavailable", Json("joined_decoder"));
+            }
+            sample_offset = sample_end;
             chunk_metadata.push(metadata);
             send(StreamEvent{StreamEvent::kAudio, &chunk, 0, &audio, metadata});
             if (stream.at_end(target.end)) break;
@@ -584,6 +878,8 @@ Json synthesize_plan_stream(Engine& engine, const Plan& plan, const SynthesisOpt
     }
     Json summary{Json::Object{}};
     summary.set("chunks", Json(spoken));
+    summary.set("sample_count", Json(sample_offset));
+    if (options.punctuation_pause_ms > 0) summary.set("punctuation_pause_ms", Json(options.punctuation_pause_ms));
     summary.set("first_audio_ms", first_audio_ms ? Json(round1(*first_audio_ms)) : Json());
     summary.set("elapsed_ms", Json(round1(elapsed_ms(started))));
     send(StreamEvent{StreamEvent::kDone, nullptr, 0, nullptr, summary});

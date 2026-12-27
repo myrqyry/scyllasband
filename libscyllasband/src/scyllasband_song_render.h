@@ -31,6 +31,8 @@ public:
     int64_t max_phrase_frames() const override;
     bool has_decoder(const std::string& decoder) const override { return engine_.has_decoder(decoder); }
     std::vector<std::string> available_decoders() const override { return engine_.available_decoders(); }
+    std::string default_decoder() const override { return engine_.default_decoder(); }
+    bool knows_phone(const std::string& phone) const override { return engine_.knows_phone(phone); }
 
 private:
     Engine& engine_;
@@ -68,7 +70,7 @@ Json sing_stream(Engine& engine, const Score& score, const SingRequest& request,
 std::vector<float> sing(Engine& engine, const Score& score, const SingRequest& request, Json* metadata = nullptr,
                         const PhraseNoiseFn& phrase_noise = nullptr);
 
-// {"supported", "graph_contract", "styles", "decoders", "default_decoder", "sampler", "steps", "guidance",
+// {"supported", "graph_contract", "styles", "decoders", "default_decoder", "sampler", "steps", "guidance", "pitch_settings",
 // "voice_midi_center", "register_band", "max_phrase_seconds"} for scyllasband_voices_json.
 Json singing_info(Engine& engine);
 

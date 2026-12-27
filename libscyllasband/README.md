@@ -152,9 +152,70 @@ runtime's bundle; `scyllasband_score_parse` has no runtime and knows the v4 styl
 | `scyllasband_synthesize_records_style_stream` | `scyllasband_synthesize_records_stream` in a speech style of the bundle. |
 | `scyllasband_score_parse_for` | `scyllasband_score_parse` with the singing styles of the runtime's bundle. |
 
+### Bundles under the `..._v5_2` graph contract
+
+A bundle that declares `scyllasband_measured_controls_v5_2` has a decoder that takes pitch and noise
+(`controls.decoders.<name>.inputs`: `latents`, `latent_mask`, `f0`, `noise`) and a flow that takes a contour input. The
+library prepares the decoder's pitch from the contour each target was rendered with, as `controls.decoders.<name>.f0`
+states, and draws its noise from the target's seed. Everything else applies only where the bundle declares it:
+`controls.delivery_modes.flow_ids` (a style's own row on the flow graph), `controls.creak_rule`, `controls.edge_silence`,
+and under `controls.delivery_modes.singing` the keys `guidance_enabled`, `pitch_model` (a pitch graph for singing from
+the score), `timing`, `phrase_room`, `phrase_fade`, `gap_marks`, `diction`, `consonant_fit` and `beat_shift`.
+Where a bundle declares `controls.delivery.duration_pace_default` with mode `absent`, a pace of 0 reaches the duration
+graph as an absent pace slot, while the pitch and flow graphs take the delivery unchanged. Where that key also
+carries a `scale` (`{"per_unit": ...}`), the duration graph takes the pace slot as absent at every pace, and the frames it
+predicts for speech are multiplied by exp(`per_unit` x pace) before rounding; pauses follow `controls.pace_pauses` as
+before. With `"uncontrolled_styles": true` inside `scale`, a request in a style listed under
+`speech_styles_without_controls` may give a pace: it scales that style's durations in the same way and reaches no graph,
+and intensity is still refused. `scyllasband_voices_json` lists the styles that take a pace as `speech_styles_with_pace`. `speed` is a separate factor on every style: the predicted frames are multiplied by
+1 / speed and by the pace's scale together, then rounded.
+Where a bundle declares `controls.delivery.intensity_scale` (`default` and per-voice `voices`), a request's intensity is
+multiplied by the voice's scale on its way to the graphs; the ranges and defaults that `scyllasband_voices_json` reports,
+and the delivery a request gives, keep their own units.
+A bundle that declares `scyllasband_measured_controls_v5_3` has the same graphs and keys and also
+`controls.nonverbal_marks`: in front of the phones of each typed word of its `words` list ("oh", "ugh", "hmm", each word
+of "ha ha") the phone sequence gets the bundle's marker token, followed by its long token for a word of `long_words`
+("ohh"). Words are compared on their letters alone, lower case, as the text reaches the G2P. The two tokens own no
+frames and are not counted as spoken phones; the flow and pitch graphs see them as modifier-event bits on the frames of
+the marked word. `languages` limits the marks to those languages, and sung lyrics take none. Spellings outside the list
+(a stretched "ohhhh") are read as ordinary words.
+`scyllasband/contract.py` describes each key. Bundles under the earlier contracts are read and rendered as before.
+
+A decoder that takes pitch and noise can also decode in windows (`controls.decoders.<name>.window`, as for BigVGAN
+under Singing below). The sequence's noise is drawn once and each window gets its slice. The decoder accumulates its
+harmonic phase from the start of each call, so each window's first block of pitch, which lies in the window's context and
+is not kept, is set to carry the sequence's phase in (`carried_phase_block`); the cuts are then continuous. The decoder's
+latent front normalizes over the frames of each call, so windows render within about 50 dB of one whole decode on speech
+(log-mel distance 0.002). With a 256-frame window and 16 frames of context, the 71 s example song keeps one decoder graph
+instead of one per bucket: on a Mac it peaks at 428 MB instead of 661 MB with Core ML on the GPU (5 % slower), and speech
+at 376 MB instead of 454 MB. A bundle may name such a decoder at its window's bucket only: its buckets then leave
+`vocoder` out, and the decoder decodes every length through the window's graph.
+
+A decoder that takes pitch and noise renders the last ~20 ms of every decode with a burst of noise, while the same
+samples decoded with frames after them are clean. Speech targets are joined around it: the last 40 ms of each target are
+held back, the next target's decode renders them again as the end of its left context, the held samples cross into that
+render over 20 ms (equal power) and the render plays for the rest; the last 20 ms of a passage fade out. An audio event
+then starts with the previous target's held samples and ends before its own, as its metadata states
+(`"join": {"lead_samples", "held_samples"}`); a stream has the same number of samples as before.
+
+### The creak rule and edge-silence switches (ABI 3.3)
+
+A bundle may declare a creak rule (`controls.creak_rule` in its manifest; `scyllasband_voices_json` then has
+`"creak_rule": {"default": true}`): before a spoken target is rendered, the unvoiced stretches its pitch contour puts
+inside vowels are shortened. The rule may carry two optional parts: `statement_end` (`skip: "last_stretch"` and the `ends`
+tokens) leaves the last vowel or sonorant stretch in front of each of those sentence ends as the pitch graph gave it, and
+`applies` (`by: "voice"` and `voices`) runs the rule for the voices listed, in place of its pitch-floor test.
+`scyllasband_set_creak_rule(runtime, enabled)` turns it on (1) or off (0) for the speech requests that start afterwards,
+or back to the bundle's default (a negative value). A bundle without the rule ignores the setting, and so does singing.
+
+A bundle may also declare an edge-silence rule (`controls.edge_silence`; `"edge_silence"` in the voices JSON): in the
+styles it names, the audio before the first sounding phone of a request and after its last one is faded to silence, on
+the first and the last target of a stream and never between targets. `scyllasband_set_edge_silence(runtime, enabled)`
+switches it the same way.
+
 ### Singing (ABI 3.1)
 
-A v4 bundle (`voices_json` → `"singing": {"supported": true, ...}`) sings a melody score:
+A bundle that sings (v4 and `_v5_2`; `voices_json` → `"singing": {"supported": true, ...}`) sings a melody score:
 
 ```c
 ScyllasBandSingRequest request;
@@ -183,8 +244,24 @@ A score is `{"text", "bpm", "style": "pop" | "ballad", "notes": [[label, note, b
 octave (`C4`, `F#3`, `Bb3`) or `rest` (label `-`), and a word over several notes is numbered (`ba~1`, `by~2`). The song is
 split into phrases at rests of 0.25 s or more, moved by octaves into the voice's sung range (`use_register`) after
 `transpose`, and each phrase is sung with the bundle's singing settings (`v4-20261106`: 4 Euler steps without guidance)
-through BigVGAN, or Vocos with `decoder = "vocos"`. Phrase *i* draws its noise from `seed + i`. Score parse, fit and
+through BigVGAN, or Vocos with `decoder = "vocos"`; a `_v5_2` bundle sings through its one decoder. Phrase *i* draws its
+noise from `seed + i`. Score parse, fit and
 preview don't wait for a request in progress, so an editor can call them while a song renders.
+
+#### Pitch settings (ABI 3.4)
+
+A bundle with a pitch graph for singing (`voices_json` → `"singing": {"pitch_settings": true}`) samples each phrase's
+pitch contour from the score: the written notes plus an offset per frame, which carries the drift, the glides between
+notes and the vibrato of a take. Two fields at the end of `ScyllasBandSingRequest` shape that contour, and the flow and
+the decoder both follow the result:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `pitch_level` | 0 | Nonzero: each phrase's median offset is subtracted from the whole phrase, so the phrase sits on the written pitch while glides and vibrato keep their shape. The median is read inside the notes, at least 4 frames from their edges; a phrase with fewer than 10 frames to read is left as it is. Useful when several voices sing the same passage. |
+| `pitch_follow` | 1 | From 0 to 1: the share of the offset that is kept, after the level. 1 keeps it all; 0 sings the written notes with the sampled voicing. Below 1 each change of note is also spread over about 70 ms as a raised cosine, weighted 1 - `pitch_follow`, so the notes do not step. |
+
+The defaults leave the contour as sampled. A bundle without the pitch graph ignores both fields; a `pitch_follow` outside
+0 to 1 is refused. The plan and the song's metadata carry `pitch_follow` and `pitch_level` when either is set.
 
 On LiteRT each bucket graph a process opens keeps its own working memory, about 2 MB per latent frame for BigVGAN, so a
 song whose phrases fall into several buckets holds several. A decoder window decodes every phrase through one bucket graph
@@ -193,7 +270,8 @@ instead, with `context` frames of overlap either side of each cut: `controls.dec
 example song then peaks at 1.5 GB instead of 3.7 GB on a Galaxy Z Fold 8 (3 % slower) and at 1.0 GB instead of 3.5 GB on a
 Mac (7 % slower), with audio within 68 dB of whole-phrase decoding (16 frames of overlap is enough; 8 leaves audible
 joins). A phrase shorter than the window is padded to it: a 3.6 s phrase (176 frames) takes 36 % longer in a 256-frame
-window than in its own 192-frame bucket. Only a decoder whose output is whole frames (BigVGAN) can window. A windowed
+window than in its own 192-frame bucket. Only a decoder whose output is whole frames (BigVGAN, or a decoder that takes
+pitch and noise; not Vocos) can window. A windowed
 decoder decodes any length, so a bundle may carry it at the window's bucket only (its phrase limit is then the flow's):
 the LiteRT bundle's BigVGAN as the one 256-frame signature peaks at 1.4 GB on the Fold for the same song, at the same
 speed. FP16 BigVGAN weights halve the download but cost memory on LiteRT's CPU path: XNNPACK expands them to FP32 when
@@ -205,8 +283,9 @@ renders the 71 s song in 19 s at 764 MB, against 71 s on its CPU.
 
 `ScyllasBandRecordsRequest` and `ScyllasBandSingRequest` start with `struct_size`; initialize requests with their
 init function so a caller built against another layout gets an error instead of misread fields. Every 3.0.0 type and
-function is unchanged in 3.1 (`scyllasband_abi` checks it), and 3.2 adds two functions and changes no type, so a caller
-built against 3.0 or 3.1 runs on a 3.2 library as it is.
+function is unchanged in 3.1 (`scyllasband_abi` checks it), 3.2 adds two functions and 3.3 two more, and neither changes a
+type. 3.4 adds two fields at the end of `ScyllasBandSingRequest` and still takes a request of the earlier size, with the
+new fields at their defaults, so a caller built against 3.0 to 3.3 runs on a 3.4 library as it is.
 
 ## Build
 
@@ -280,12 +359,16 @@ build/litert/scyllasband_speak --bundle ../scyllasband/models/litert --voice gwe
     --score ../scyllasband/models/melodies/phrase_pop_02.json --turbo-sing --timings 3       # Vocos, timed
 ```
 
-`--score` sings a score on a v4 bundle, with `--decoder bigvgan|vocos` (`--turbo-sing` = Vocos), `--sing-steps`,
-`--guidance`, `--transpose` and `--no-register`.
+`--score` sings a score on a bundle that sings, with `--sing-steps`, `--guidance`, `--transpose`, `--no-register`,
+`--pitch-follow` and `--pitch-level`; on a
+v4 bundle `--decoder bigvgan|vocos` picks the decoder (`--turbo-sing` = Vocos), and a `_v5_2` bundle sings through its
+one decoder.
 
 `--style` speaks the text in one of the bundle's speech styles (`scyllasband_voices_json` `"speech_styles"`), as one record
 through `scyllasband_synthesize_records_style_stream`; a style the bundle cannot speak is refused with the library's error.
 Without `--style` the tool speaks through `scyllasband_synthesize` as before.
+`--no-creak-rule` and `--no-edge-silence` turn off the creak rule and the edge-silence rule of a bundle that declares one
+(`scyllasband_set_creak_rule`, `scyllasband_set_edge_silence`); they have no effect on other bundles.
 
 ## Tests
 
@@ -326,3 +409,70 @@ Configure with `-DSCYLLASBAND_PARITY_BUNDLE=<bundle> -DSCYLLASBAND_PARITY_PYTHON
 
 The Unicode tables in `src/scyllasband_unicode_tables.inc` come from Python's `unicodedata`; regenerate them
 with `python tools/generate_unicode_tables.py`.
+
+### Sample-indexed speech alignment (local extension)
+
+Native speech audio events now include absolute `sample_start` and `sample_end`
+(exclusive) in the concatenated PCM stream, and the done event includes
+`sample_count`. For frame-exact, non-joined decoders such as the v4 Vocos speech
+path, metadata also contains `pause_samples`, `speech_sample_start`, and
+`alignment` version 1: the latent `hop`, half-open `phones` sample intervals,
+`words` with G2P phone ranges and sentence/record provenance, and `vrm1` compact
+vowel-preset runs `[exclusive_end_sample, code]` (null for unknown phones).
+Word labels are normalized source words only where counts agree; otherwise
+labels are null. These are model-predicted phone timings, not forced acoustic
+alignment. No waveform or public C ABI changes. Additive metadata is automatic.
+Pitch-conditioned joined decoder events can carry another target's audio: these
+report `alignment_unavailable: joined_decoder` rather than invented phone times.
+Other unsupported layouts explicitly report why alignment is unavailable.
+
+Export native speech metadata and its original unmodified WAV to subtitle or
+label tracks, e.g.:
+
+```sh
+python -m scyllasband.alignment_export --metadata speech.json --wav speech.wav \
+    --format srt --level sentence --output speech.srt
+```
+
+Formats: `srt`, `vtt`, `audacity`; levels: `sentence`, `word`, `phone`.
+The exporter refuses inconsistent lengths and unlabelled text rather than
+estimating offsets. This extension does not cover the Python inference engine,
+singing, or downstream RVC/time stretching yet.
+
+### Optional avatar mouth tracks
+
+The local `scyllasband_set_viseme_profiles(runtime, mask)` extension selects
+OVR (1), ARKit (2), and Live2D (4) mouth profiles for subsequent speech requests.
+Combine bits to select several, or pass 0 to disable. The setting is captured
+when each request starts; do not change a shared runtime's selection between
+concurrent callers expecting different profiles. Feature-detect the symbol
+rather than assuming every upstream ABI 3.4 library has it. Python callers can
+use `NativeRuntime.set_viseme_profiles(["ovr", "arkit", "live2d"])`.
+
+The native CLI wrapper accepts `--viseme-profiles ovr,arkit,live2d` on speech
+commands. Each selected key in `alignment` contains ordered `channels` and
+`events` of `[exclusive_end_sample, full_pose_vector]`, or null for an
+unsupported phone inventory. OVR has 15 one-hot mouth categories, ARKit has
+nine symmetric mouth controls, and Live2D has two mouth parameters (opening
+and form). Consecutive identical poses are coalesced; pauses are neutral.
+These are heuristic mouth poses derived from model phone timing, not facial
+capture or a complete rig. They do not modify PCM or change the public request
+structure layout. Joined decoders still report alignment unavailable.
+
+### Optional punctuation pause floor (local extension)
+
+The additive native C symbol
+`scyllasband_synthesize_records_timing_stream` accepts a per-request
+`punctuation_pause_ms` in 0–500. The existing records/style stream functions
+retain default timing. Python's native runtime accepts the same keyword on
+`render_records` and `synthesize_stream`; the CLI accepts
+`--engine native --punctuation-pause-ms 260`.
+At speed 1, 260 sets the reference statement floor (comma 110, semicolon/colon
+150, dash 130, question 300, exclamation 280, ellipsis 380 ms). Other values
+scale these floors, as does inverse speed; frames round upward to enforce the
+minimum. Zero bypasses the feature. Existing longer pauses are preserved.
+Only existing silence phones after punctuation are extended, before target
+selection and pitch/flow synthesis; no audio insertion or time stretching.
+A decoder's own edge trimming can affect audible timing. This is not a cap
+on excessive pauses and does not repair a model's nonverbal prediction.
+The Python inference engine and platform wrappers have not been ported.

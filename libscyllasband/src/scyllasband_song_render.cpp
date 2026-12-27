@@ -36,6 +36,10 @@ Json describe_plan(const SongPlan& plan, const ResolvedSing& resolved, const Sin
     out.set("steps", Json(resolved.settings.steps));
     out.set("sampler", Json(resolved.settings.sampler));
     out.set("guidance", Json(resolved.settings.guidance));
+    if (request.pitch_follow != 1.0 || request.pitch_level) {
+        out.set("pitch_follow", Json(request.pitch_follow));
+        out.set("pitch_level", Json(request.pitch_level));
+    }
     out.set("fit", song_fit(controls, resolved.score, resolved.voice, request.plan.transpose, request.plan.use_register).to_json());
     return out;
 }
@@ -81,16 +85,21 @@ Json sing_stream(Engine& engine, const Score& score, const SingRequest& request,
         const uint64_t draw_seed = seed ? *seed : (static_cast<uint64_t>(entropy()) << 32) ^ entropy();
         NoiseFn noise = [&](int64_t frames, float* pitch, float* flow) {
             const std::size_t T = static_cast<std::size_t>(frames);
-            std::fill_n(pitch, 2 * T, 0.0f);   // unused: the score gives the melody
+            // The pitch rows are used only where the bundle samples the contour of a phrase sung from the score.
+            std::fill_n(pitch, 2 * T, 0.0f);
             if (phrase_noise) {
                 std::vector<float> all((2 + D) * T);
                 phrase_noise(item.index, seed.value_or(0), seed.has_value(), frames, all.data());
+                std::copy_n(all.begin(), 2 * T, pitch);
                 std::copy_n(all.begin() + static_cast<std::ptrdiff_t>(2 * T), D * T, flow);
             } else {
                 gaussian_noise(draw_seed, static_cast<int64_t>(D * T), 1.0f, flow);
+                if (engine.sings_from_pitch_graph()) gaussian_noise(draw_seed ^ 0xA0761D6478BD642FULL, static_cast<int64_t>(2 * T), 1.0f, pitch);
             }
         };
-        const SungConditioning sung{&item.melody, plan.mode_id, settings.guidance, settings.guidance_until};
+        SungConditioning sung{&item.melody, plan.mode_id, settings.guidance, settings.guidance_until};
+        sung.pitch_follow = request.pitch_follow;
+        sung.pitch_level = request.pitch_level;
         SentenceRequest sentence;
         sentence.voice = voice;
         sentence.language = language;
@@ -105,13 +114,22 @@ Json sing_stream(Engine& engine, const Score& score, const SingRequest& request,
         decode.voice = voice;
         decode.language = language;
         decode.decoder = settings.decoder;
+        decode.pitch = result.pitch.empty() ? nullptr : &result.pitch;   // a decoder that takes pitch: the score's melody
+        decode.sung = true;
+        decode.noise_seed = draw_seed;
+        decode.seed = seed;
+        decode.chunk_index = item.index;
         // The lead-in and the closing rest are gated (singing.py gate_phrase): stray breaths and syllables there are not in the score.
         double last_note = 0.0;
         for (const ScoreNote& note : item.phrase.notes) {
             if (!note.rest()) last_note = std::max(last_note, note.end);
         }
-        const std::vector<float> audio = gate_phrase(engine.decode(result.latents, result.frames, decode), sample_rate,
-                                                     item.phrase.notes.front().start, last_note);
+        // Where the bundle declares a phrase fade, the phrase keeps its whole length and only fades out at its end.
+        const std::vector<float> decoded = engine.decode(result.latents, result.frames, decode);
+        const SingingControls& rules = engine.singing();
+        if (rules.phrase_fade) last_note = static_cast<double>(decoded.size()) / sample_rate - kRelease - rules.fade_seconds - rules.silent_tail_seconds;
+        const std::vector<float> audio = gate_phrase(decoded, sample_rate, item.phrase.notes.front().start, last_note,
+                                                     rules.phrase_fade ? rules.fade_seconds : kGateRamp);
         const int64_t offset = starts[static_cast<std::size_t>(item.index)];
         // The part of the phrase on the song's timeline (a lead-in before the song's start is cut).
         const int64_t placed = static_cast<int64_t>(audio.size()) - std::min<int64_t>(std::max<int64_t>(-offset, 0), static_cast<int64_t>(audio.size()));
@@ -147,6 +165,10 @@ Json sing_stream(Engine& engine, const Score& score, const SingRequest& request,
     metadata.set("decoder", Json(settings.decoder));
     metadata.set("guidance", Json(settings.guidance));
     if (settings.guidance_steps != "all") metadata.set("guidance_steps", Json(settings.guidance_steps));
+    if (request.pitch_follow != 1.0 || request.pitch_level) {
+        metadata.set("pitch_follow", Json(request.pitch_follow));
+        metadata.set("pitch_level", Json(request.pitch_level));
+    }
     metadata.set("seed", request.seed ? Json(static_cast<int64_t>(*request.seed)) : Json());
     metadata.set("graph_contract", Json(engine.graph_contract()));
     metadata.set("samples", Json(song_samples));
@@ -171,15 +193,22 @@ Json singing_info(Engine& engine) {
     out.set("graph_contract", Json(engine.graph_contract()));
     const SingingControls& singing = engine.singing();
     out.set("styles", Json::array_of(engine.supports_singing() ? singing_styles(singing) : std::vector<std::string>{}));
+    Json style_modes{Json::Object{}};   // the mode each score style sings in: styles sharing a mode are names of one style
+    if (engine.supports_singing()) {
+        for (const auto& [style, mode] : style_table(singing)) style_modes.set(style, Json(mode));
+    }
+    out.set("style_modes", style_modes);
     out.set("decoders", Json::array_of(engine.available_decoders()));
     if (engine.supports_singing()) {
         EngineSongFrontend frontend(engine);
-        out.set("default_decoder", Json(engine.has_decoder(singing.decoder) || singing.decoder_required ? singing.decoder : std::string("vocos")));
+        out.set("default_decoder", Json(engine.has_decoder(singing.decoder) || singing.decoder_required ? singing.decoder : engine.default_decoder()));
         out.set("sampler", Json(singing.sampler));
         out.set("steps", Json(singing.steps));
         out.set("guidance", Json(singing.guidance));
+        if (!singing.guidance_enabled) out.set("guidance_enabled", Json(false));
         if (singing.guidance_steps != "all") out.set("guidance_steps", Json(singing.guidance_steps));
         if (singing.register_floor) out.set("register_floor", Json(*singing.register_floor));
+        out.set("pitch_settings", Json(engine.sings_from_pitch_graph()));
         Json centers{Json::Object{}};
         for (const Voice& voice : engine.voices()) {
             auto found = singing.voice_center.find(voice.id);

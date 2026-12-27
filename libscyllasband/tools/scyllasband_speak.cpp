@@ -18,15 +18,19 @@ const char* kUsage =
     "usage: scyllasband_speak --bundle DIR --voice ID (--text TEXT | --file PATH | --score SCORE.json) [--output OUT.wav]\n"
     "  [--language CODE] [--delivery SPEC] [--speed 1.0] [--steps N] [--sampler heun|euler] [--seed N]\n"
     "  [--temperature 1.0] [--threads N] [--accelerator cpu|gpu|auto|ane] [--no-normalize] [--metadata OUT.json]\n"
-    "  [--style NAME] [--plan-only] [--stream] [--warmup] [--timings N]\n"
+    "  [--style NAME] [--no-creak-rule] [--no-edge-silence] [--plan-only] [--stream] [--warmup] [--timings N]\n"
     "  --style NAME: speak the text in one of the bundle's speech styles (\"spoken\" on every bundle), as one record\n"
     "    through the styled records call; --metadata then holds each target's metadata\n"
+    "  --no-creak-rule: turn off the bundle's creak rule (on where the bundle says so); no effect on a bundle without one\n"
+    "  --no-edge-silence: turn off the bundle's edge-silence rule (the fade to silence before the first and after the last\n"
+    "    sounding phone of a request, in the styles the bundle names); no effect on a bundle without one\n"
     "  --timings N: speak the text N times in this process and print load, warm-up and per-request first-audio and total\n"
     "  --timings-file PATH: speak each line of PATH once in this process (new text every request, so the G2P runs on the\n"
     "    path to first audio), after one request with the first line; prints the timings only, never the text\n"
     "  times as JSON (the first request includes opening its graphs; later ones show a warm runtime)\n"
     "  --score PATH: sing a melody score (JSON: text, bpm, style, notes) on a v4 bundle instead of speaking; with\n"
     "    [--decoder bigvgan|vocos] [--turbo-sing] (= --decoder vocos) [--sing-steps N] [--guidance G] [--transpose N]\n"
+    "    [--pitch-follow 0..1] [--pitch-level] (bundles that sample the pitch contour from the score)\n"
     "    [--no-register]; --steps, --sampler, --seed, --metadata, --plan-only, --stream and --timings apply as for speech\n"
     "    (--timings: first_audio_ms is the first phrase's audio, audio_s the song's length, rtf_x audio_s per second)\n";
 
@@ -156,12 +160,12 @@ int main(int argc, char** argv) {
     std::string bundle, text, output, metadata_path, sampler, accelerator = "cpu";
     std::string score, decoder;
     ScyllasBandSingRequest sing_request;
-    scyllasband_sing_request_init(&sing_request);
+    scyllasband_sing_request_init_sized(&sing_request, sizeof(sing_request));
     int sing_steps = 0;
     ScyllasBandRequest request;
     scyllasband_request_init(&request);
     std::string voice, language, delivery, style;
-    bool plan_only = false, stream = false, warm = false, styled = false;
+    bool plan_only = false, stream = false, warm = false, styled = false, creak_rule = true, edge_silence = true;
     int threads = 0, timings = 0;
     std::vector<std::string> timing_lines;  // --timings-file: one request per line
     for (int i = 1; i < argc; ++i) {
@@ -184,6 +188,8 @@ int main(int argc, char** argv) {
         else if (arg == "--language") language = value();
         else if (arg == "--delivery") delivery = value();
         else if (arg == "--style") style = value(), styled = true;
+        else if (arg == "--no-creak-rule") creak_rule = false;
+        else if (arg == "--no-edge-silence") edge_silence = false;
         else if (arg == "--speed") request.speed = std::stof(value());
         else if (arg == "--steps") request.steps = std::stoi(value());
         else if (arg == "--sampler") sampler = value();
@@ -213,6 +219,8 @@ int main(int argc, char** argv) {
         }
         else if (arg == "--transpose") sing_request.transpose = std::stoi(value());
         else if (arg == "--no-register") sing_request.use_register = 0;
+        else if (arg == "--pitch-follow") sing_request.pitch_follow = std::stof(value());
+        else if (arg == "--pitch-level") sing_request.pitch_level = 1;
         else if (arg == "--timings-file") {
             std::ifstream in(value());
             for (std::string line; std::getline(in, line);) {
@@ -252,6 +260,8 @@ int main(int argc, char** argv) {
     const auto load_start = std::chrono::steady_clock::now();
     if (scyllasband_runtime_create(&options, &runtime) != SCYLLASBAND_OK) return fail("cannot load the bundle");
     const double load_ms = milliseconds_since(load_start);
+    if (!creak_rule && scyllasband_set_creak_rule(runtime, 0) != SCYLLASBAND_OK) return fail("could not turn the creak rule off");
+    if (!edge_silence && scyllasband_set_edge_silence(runtime, 0) != SCYLLASBAND_OK) return fail("could not turn the edge-silence rule off");
     double warmup_ms = 0.0;
     if (warm) {
         const auto start = std::chrono::steady_clock::now();

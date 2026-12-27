@@ -30,11 +30,22 @@ holds (``register_floor``). On a v5 bundle the lyrics are also read and timed th
 (:func:`line_phones`, :func:`score_durations`): the whole phrase through the G2P without the non-verbal table, cut back
 into the score's words, each word starting no earlier than the one before it ended, with the English pronoun "I"
 stressed; and a note written ``x`` is a word sung with no pitch.
+
+A v5_2 bundle (a decoder that takes pitch) sings its ``sung`` row, with the other style names as aliases of it, and states
+whether it sings with guidance (``guidance_enabled``; where false every flow step is one call). Its flow can take a pitch
+contour beside the score (``contours`` of :func:`sing`). Without one, a bundle with a pitch graph for singing from the
+score (``controls.delivery_modes.singing.pitch_model``) samples the contour, which goes to the flow and gives the
+decoder its pitch; a bundle without that graph sings from the score alone, and the decoder's pitch is then the score's
+own melody: each note's pitch on the frames where the note sounds, bridged in a straight line across rests and words
+sung without pitch. Where the pitch graph samples the contour, two request settings shape it (``pitch_level`` and
+``pitch_follow`` of :func:`sing`). A bundle may also declare how its sung phrases are planned (:func:`sung_rules`): one syllable per
+note, room at the end of each phrase, a fade in place of the release gate, marks on long rests, sung diction, class
+lengths for consonants, and consonants placed ahead of the note.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from typing import Any, Callable, Mapping, Sequence, TextIO
 
@@ -66,7 +77,7 @@ STYLE_MODES = {"pop": "sung", "sung": "sung", "ballad": "ballad", "rap": "rap"} 
 STRESSED_PRONOUN = frozenset({"i", "I"})
 STRESSED_PRONOUN_LANGUAGES = frozenset({"en_us", "en_gb"})
 # controls.delivery_modes.singing.guidance_steps -> the flow time from which evaluations run unguided (None: never).
-GUIDANCE_STEPS = {"all": None, "first_half": 0.5}
+GUIDANCE_STEPS = {"all": None, "first_half": 0.5, "none": 0.0}
 _NOTE_INDEX = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _REST_NOTES = frozenset({"rest", "-", "r", ""})
@@ -490,14 +501,54 @@ def word_layout(groups: Sequence[Sequence[str]]) -> tuple[list[str], list[int]]:
     return phones, starts
 
 
+def note_syllables(acoustic: Sequence[int], vowels: Sequence[int], notes: int) -> list[tuple[list[int], list[int]]] | None:
+    """A word's sounding phones (indices ``acoustic``, of which ``vowels``) cut into one (consonants, vowels) pair per note,
+    or None when the word has one note or its vowel groups cannot be matched to its notes. A vowel group is a run of vowel
+    phones; while there are fewer groups than notes, the longest group of three or more is cut after its first two (a run
+    of two stays whole: on two notes it is more often one held syllable). Consonants go with the vowel group after them;
+    the word's closing consonants are timed with the last syllable's."""
+    if notes < 2 or not acoustic:
+        return None
+    vowel_set = set(vowels)
+    runs: list[list[int]] = []
+    current: list[int] | None = None
+    for index in acoustic:
+        if index in vowel_set:
+            if current is None:
+                current = []
+                runs.append(current)
+            current.append(index)
+        else:
+            current = None
+    while runs and len(runs) < notes:
+        longest = max(range(len(runs)), key=lambda j: len(runs[j]))
+        if len(runs[longest]) < 3:
+            break
+        runs[longest:longest + 1] = [runs[longest][:2], runs[longest][2:]]
+    if len(runs) != notes:
+        return None
+    out, previous = [], acoustic[0] - 1
+    for run in runs:
+        out.append(([i for i in acoustic if previous < i < run[0]], list(run)))
+        previous = run[-1]
+    out[-1] = (out[-1][0] + [i for i in acoustic if i > previous], out[-1][1])
+    return out
+
+
 def score_durations(phones: Sequence[str], word_starts: Sequence[int], words: Sequence[Word], total_frames: int,
-                    vowel_share: float, *, hop: int = HOP, sample_rate: int = SAMPLE_RATE) -> list[int]:
+                    vowel_share: float, *, hop: int = HOP, sample_rate: int = SAMPLE_RATE,
+                    notes: Sequence[Note] | None = None) -> list[int]:
     """:func:`phone_durations` as a v5 model's sung rows were timed (``phones`` in the layout of :func:`word_layout`). A
     word starts at its own first frame or where the word before ended, whichever is later, and takes its span or one
     frame per sounding phone, whichever is more. Its consonants take ``1 - vowel_share`` of that equally (1 to 8 frames
     each, fewer while the vowels would be left under a frame each) and its vowels (``VOWELS_V5``) the rest; tokens that
     are only marks take none. The ``<sil>`` after a word runs from where its phones ended to the next word's start; the
-    last one to ``total_frames``, and at least 2 frames."""
+    last one to ``total_frames``, and at least 2 frames.
+
+    ``notes`` (the phrase's notes; v5_2 bundles): a word sung on several notes is timed one syllable per note where its
+    vowel groups match its notes (:func:`note_syllables`): each syllable starts where the one before ended and runs to the
+    next note's start (the last to the word's end), with the same share rule inside it. A word whose syllables do not
+    match its notes keeps the whole-word rule."""
     phones = list(phones)
     first = next((i for i, p in enumerate(phones) if p != SILENCE), len(phones))
     starts = [first, *word_starts, len(phones)]
@@ -521,20 +572,178 @@ def score_durations(phones: Sequence[str], word_starts: Sequence[int], words: Se
                 c -= 1
         else:
             c = max(1, n // max(1, len(consonants)))
-        for i in consonants:
-            durations[i] = c
-        left = n - c * len(consonants)
-        if vowels:
-            share, extra = divmod(max(left, len(vowels)), len(vowels))
-            for k, i in enumerate(vowels):
-                durations[i] = share + (1 if k < extra else 0)
-        elif consonants:
-            durations[consonants[-1]] += max(0, left)
+        spans = [] if notes is None else [note for note in notes if note.midi is not None and note.start >= words[gi].start - 1e-3
+                                          and note.end <= words[gi].end + 1e-3]
+        syllables = note_syllables(acoustic, vowels, len(spans))
+        if syllables:
+            edges = [int(round(note.start * sample_rate / hop)) for note in spans] + [f1]
+            at = f0
+            for k, (onset, nucleus) in enumerate(syllables):
+                room = max(edges[k + 1] - at, len(onset) + len(nucleus))
+                each = min(MAX_CONSONANT_FRAMES, max(1, int(round(room * (1 - vowel_share) / max(1, len(onset))))))
+                while onset and room - each * len(onset) < len(nucleus) and each > 1:
+                    each -= 1
+                for i in onset:
+                    durations[i] = each
+                share, extra = divmod(max(room - each * len(onset), len(nucleus)), len(nucleus))
+                for j, i in enumerate(nucleus):
+                    durations[i] = share + (1 if j < extra else 0)
+                at += sum(durations[i] for i in (*onset, *nucleus))
+        else:
+            for i in consonants:
+                durations[i] = c
+            left = n - c * len(consonants)
+            if vowels:
+                share, extra = divmod(max(left, len(vowels)), len(vowels))
+                for k, i in enumerate(vowels):
+                    durations[i] = share + (1 if k < extra else 0)
+            elif consonants:
+                durations[consonants[-1]] += max(0, left)
         end = f0 + sum(durations[g0:last])
         following = bounds[gi + 1][0] if gi + 1 < len(bounds) else max(end + 2, total_frames)
         durations[last] = max(0, following - end)
         cursor = end + durations[last]
     return durations
+
+
+def sung_rules(engine: Engine) -> dict[str, Any]:
+    """The planning rules a bundle declares for its sung phrases (``controls.delivery_modes.singing``); each applies only
+    where the bundle states it:
+
+    - ``timing.syllable_per_note``: a word on several notes is timed one syllable per note (:func:`score_durations`);
+    - ``phrase_room`` {to_next_phrase, last_phrase_seconds}: a phrase runs on to the start of the next one, and the last
+      phrase that much past its end;
+    - ``phrase_fade`` {fade_seconds, silent_tail_seconds}: a phrase keeps its whole length and only fades at its end;
+    - ``gap_marks`` {token, min_frames, after_first_word}: silences of at least that many frames carry the token
+      (:func:`mark_sounded_rests`);
+    - ``diction.substitute`` {phone: phone}: phones sung in place of others, one for one, in sung lines only;
+    - ``consonant_fit`` {classes: {class: [phones]}, targets: {class: [initial, medial, final]}, strip, vowel_first_chars}:
+      consonants longer than their class's length give the rest to a vowel of the word (:func:`consonant_fit`). A class
+      may be written ``<class>_first_chars``; ``strip`` lists the mark characters taken off a phone's ends and
+      ``vowel_first_chars`` the characters a vowel starts with (this module's own tables where they are not given);
+    - ``beat_shift`` {vowel_donor_margin_frames, silence_token}: the consonants leading into a vowel start early, so the
+      vowel starts where they did (:func:`beat_shift`).
+
+    The phrase is timed (with the diction applied), then the consonant fit, then the beat shift, then the gap marks.
+
+    Returns {syllables, room, to_next, last_seconds, fade (None: the lead-in and release gate of earlier bundles), tail,
+    mark ("" for none), mark_frames, mark_after_first, diction, fit (None, or {classes, targets}), beat (None, or the
+    frames a vowel that gives up time must keep)}; empty for a bundle that declares none of them."""
+    singing = engine.singing
+    timing, room, fade, marks, diction, fit, beat = (singing.get(key) if isinstance(singing.get(key), Mapping) else None for key in (
+        "timing", "phrase_room", "phrase_fade", "gap_marks", "diction", "consonant_fit", "beat_shift"))
+    if not engine.v5 or all(block is None for block in (timing, room, fade, marks, diction, fit, beat)):
+        return {}
+    if fit is not None:
+        classes = {str(name).removesuffix("_first_chars"): [str(phone) for phone in phones] for name, phones in (fit.get("classes") or {}).items()}
+        targets = {str(name): [int(frames) for frames in lengths] for name, lengths in (fit.get("targets") or {}).items()}
+        if any(len(lengths) != 3 for lengths in targets.values()) or set(targets) - set(classes):
+            raise ValueError("This bundle's consonant fit must give [initial, medial, final] frames for classes it lists")
+        fit = dict(classes=classes, targets=targets, strip="".join(str(ch) for ch in fit.get("strip") or ()) or None,
+                   vowels=frozenset(str(ch) for ch in fit.get("vowel_first_chars") or ()) or None)
+    table = {} if diction is None else {str(k): str(v) for k, v in (diction.get("substitute") or {}).items()}
+    missing = sorted(phone for phone in table.values() if phone not in engine.phone_to_id)
+    if missing:
+        raise ValueError(f"This bundle's sung diction names phones outside its vocabulary: {', '.join(missing)}")
+    return dict(syllables=bool(timing and timing.get("syllable_per_note")), room=room is not None,
+                to_next=bool(room and room.get("to_next_phrase")), last_seconds=float(room.get("last_phrase_seconds", 0.0)) if room else 0.0,
+                fade=None if fade is None else float(fade.get("fade_seconds", GATE_RAMP)),
+                tail=0.0 if fade is None else float(fade.get("silent_tail_seconds", 0.0)),
+                mark="" if marks is None else str(marks.get("token") or ""), mark_frames=int(marks.get("min_frames", 1)) if marks else 0,
+                mark_after_first=bool(marks.get("after_first_word", True)) if marks else True, diction=table, fit=fit,
+                beat=None if beat is None else dict(margin=int(beat.get("vowel_donor_margin_frames", 0)),
+                                                    silence=str(beat.get("silence_token") or SILENCE),
+                                                    strip=None if fit is None else fit["strip"], vowels=None if fit is None else fit["vowels"]))
+
+
+def _core(phone: str, strip: str | None) -> str:
+    """A phone without its marks: the ``strip`` characters off its ends where a bundle lists them, else :func:`_sounding`."""
+    return _sounding(phone) if strip is None else phone.strip(strip)
+
+
+def consonant_class(phone: str, classes: Mapping[str, Sequence[str]], strip: str | None = None) -> str | None:
+    """The class of a consonant: the class that lists the phone without its marks, else the one that lists its first
+    character (so an affricate listed whole is not taken for the stop it starts with); None when no class has it."""
+    core = _core(phone, strip)
+    for name, phones in classes.items():
+        if core in phones:
+            return name
+    return next((name for name, phones in classes.items() if core[:1] in phones), None)
+
+
+def consonant_fit(phones: Sequence[str], durations: Sequence[int], word_starts: Sequence[int], classes: Mapping[str, Sequence[str]],
+                  targets: Mapping[str, Sequence[int]], strip: str | None = None, vowels: frozenset[str] | None = None) -> list[int]:
+    """Durations with over-long consonants cut to their class's length (``targets[class]``: frames as the word's first
+    sounding phone, inside it, as its last). The frames cut go to the first vowel after the consonant in its word, or to
+    the word's last vowel when none follows. Words without a vowel and consonants of no class stay as they are, and no
+    consonant is lengthened; a word's span does not change. ``phones`` in the layout of :func:`word_layout`."""
+    out = [int(frames) for frames in durations]
+    vowel_set = VOWELS_V5 if vowels is None else vowels
+    first = next((i for i, p in enumerate(phones) if p != SILENCE), len(phones))
+    starts = [first, *word_starts, len(phones)]
+    for g0, g1 in zip(starts[:-1], starts[1:]):
+        sounding = [i for i in range(g0, g1) if phones[i] != SILENCE and not phones[i].startswith("<") and _core(phones[i], strip)]
+        nuclei = [k for k, i in enumerate(sounding) if _core(phones[i], strip)[0] in vowel_set]
+        if not nuclei:
+            continue
+        for k, i in enumerate(sounding):
+            name = None if k in nuclei else consonant_class(phones[i], classes, strip)
+            if name is None or name not in targets:
+                continue
+            want = targets[name][0 if k == 0 else 2 if k == len(sounding) - 1 else 1]
+            if out[i] > want:
+                later = [v for v in nuclei if v > k]
+                out[sounding[later[0] if later else nuclei[-1]]] += out[i] - want
+                out[i] = want
+    return out
+
+
+def beat_shift(phones: Sequence[str], durations: Sequence[int], margin: int, *, silence: str = SILENCE, strip: str | None = None,
+               vowels: frozenset[str] | None = None) -> list[int]:
+    """Durations with every run of consonants that leads into a vowel moved earlier by its own length, so the vowel starts
+    where the consonants did and still ends where it did. A run is consecutive sounding consonants (marks of no frames
+    among them) that has frames and is followed at once by a vowel. Its frames come from the phone before it, past tokens
+    of no frames and the closing consonants of the word before: a ``<sil>`` at least as long as the run, or a vowel that
+    keeps at least ``margin`` frames; otherwise the run stays. The phrase's length does not change."""
+    out = [int(frames) for frames in durations]
+    count = len(phones)
+    vowel_set = VOWELS_V5 if vowels is None else vowels
+    sounding = lambda p: bool(_core(p, strip)) and not p.startswith("<")   # noqa: E731
+    vowel = lambda p: sounding(p) and _core(p, strip)[0] in vowel_set      # noqa: E731
+    i = 0
+    while i < count:
+        if not (sounding(phones[i]) and not vowel(phones[i]) and out[i] > 0):
+            i += 1
+            continue
+        j = i
+        while j < count and ((not sounding(phones[j]) and not phones[j].startswith("<")) or (sounding(phones[j]) and not vowel(phones[j]))):
+            j += 1
+        if j < count and vowel(phones[j]):
+            length, k = sum(out[i:j]), i - 1
+            while k >= 0 and (out[k] == 0 or (sounding(phones[k]) and not vowel(phones[k]))):
+                k -= 1
+            if k >= 0 and ((phones[k] == silence and out[k] >= length) or (vowel(phones[k]) and out[k] >= length + margin)):
+                out[k] -= length
+                out[j] += length
+        i = max(j, i + 1)
+    return out
+
+
+def mark_sounded_rests(phones: Sequence[str], durations: Sequence[int], word_starts: Sequence[int], mark: str,
+                       least: int, after_first_word: bool = True) -> tuple[list[str], list[int], list[int]]:
+    """A sung phrase with ``mark`` (a token of no frames; ``controls.delivery_modes.singing.gap_marks``) in front of every
+    ``<sil>`` of at least ``least`` frames (with ``after_first_word``, not the one that opens the phrase): the rests inside
+    the phrase and the one that closes it, where a singer breathes. Returns (phones, durations, word starts) with the
+    marks in place."""
+    out_phones, out_durations, moved = [], [], []
+    for index, (phone, frames) in enumerate(zip(phones, durations)):
+        if phone == SILENCE and (index > 0 or not after_first_word) and int(frames) >= least:
+            out_phones.append(mark)
+            out_durations.append(0)
+        moved.append(len(out_phones))
+        out_phones.append(phone)
+        out_durations.append(int(frames))
+    return out_phones, out_durations, [moved[start] for start in word_starts]
 
 
 def is_vowel(phone: str) -> bool:
@@ -674,12 +883,35 @@ def plan_song(score: Score | Mapping[str, Any], engine: Engine, voice: str, lang
     share = VOWEL_SHARE.get(mode, VOWEL_SHARE["sung"]) if vowel_share is None else float(vowel_share)
     plan = SongPlan(score=score, voice=voice, language=language, mode=mode, mode_id=engine.delivery_modes[mode],
                     register_shift=shift, transpose=transpose)
-    for index, phrase in enumerate(split_phrases(score, phrase_rest=phrase_rest, max_seconds=max_seconds, pad=pad)):
+    phrases = split_phrases(score, phrase_rest=phrase_rest, max_seconds=max_seconds, pad=pad)
+    rules = sung_rules(engine)
+    for index, phrase in enumerate(phrases):
         total = int(round(phrase.notes[-1].end * sample_rate / hop)) + 2
+        if rules and rules["room"]:   # room at the line's end: on to the next phrase's start (times to 0.1 ms), or past the last one's end
+            if index + 1 < len(phrases):
+                room = round(phrases[index + 1].start, 4) - round(phrase.start, 4) if rules["to_next"] else 0.0
+            else:
+                room = total * hop / sample_rate + rules["last_seconds"]
+            total = min(max(total, int(round(room * sample_rate / hop))), engine.max_frames)
         if engine.v5:   # read and timed as the model's sung rows were: no non-verbal table, the phrase read once
             plain = lambda text, language: engine.phonemize(text, language=language, nonverbal=False)   # noqa: E731
-            phones, starts = word_layout(line_phones([w.text for w in phrase.words], plain, language))
-            durations = score_durations(phones, starts, phrase.words, total, share, hop=hop, sample_rate=sample_rate)
+            groups = line_phones([w.text for w in phrase.words], plain, language)
+            if rules and rules["diction"]:   # sung diction: one phone for another, before the phrase is timed
+                groups = [[rules["diction"].get(phone, phone) for phone in group] for group in groups]
+            phones, starts = word_layout(groups)
+            durations = score_durations(phones, starts, phrase.words, total, share, hop=hop, sample_rate=sample_rate,
+                                        notes=phrase.notes if rules and rules["syllables"] else None)
+            if rules and rules["fit"] is not None:
+                durations = consonant_fit(phones, durations, starts, **rules["fit"])
+            if rules and rules["beat"] is not None:
+                durations = beat_shift(phones, durations, **rules["beat"])
+            if rules and rules["mark"]:
+                if rules["mark"] not in engine.phone_to_id:
+                    raise ValueError(f"This bundle's gap mark {rules['mark']!r} is not in its phone vocabulary")
+                phones, durations, starts = mark_sounded_rests(phones, durations, starts, rules["mark"], rules["mark_frames"],
+                                                               rules["mark_after_first"])
+            if rules and rules["room"]:
+                phrase = replace(phrase, end=phrase.start + sum(durations) * hop / sample_rate)
         else:
             phones, starts = word_phones([w.text for w in phrase.words], engine.phonemize, language)
             durations = phone_durations(phones, starts, phrase.words, total, share, hop=hop, sample_rate=sample_rate)
@@ -699,47 +931,85 @@ RELEASE = 0.25              # seconds after the last note that a phrase's audio 
 GATE_RAMP = 0.03            # seconds of raised-cosine ramp at the gate edges
 
 
-def gate_phrase(audio: np.ndarray, sample_rate: int, *, first: float, last: float) -> np.ndarray:
-    """Silence a phrase's lead-in up to ``LEAD_GATE`` before its first note and fade it out ``RELEASE`` after its last note:
-    the model sometimes voices a breath or a syllable in the lead-in and the closing rest, which is not in the score."""
+def gate_phrase(audio: np.ndarray, sample_rate: int, *, first: float, last: float, fade: float = GATE_RAMP) -> np.ndarray:
+    """Silence a phrase's lead-in up to ``LEAD_GATE`` before its first note and fade it out ``RELEASE`` after its last note
+    (over ``fade`` seconds): the model sometimes voices a breath or a syllable in the lead-in and the closing rest, which
+    is not in the score."""
     audio = np.array(audio, dtype=np.float32, copy=True)
     ramp = max(1, int(GATE_RAMP * sample_rate))
     rise = 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, ramp, dtype=np.float32))
+    closing = max(1, int(fade * sample_rate))
+    fall_ramp = rise[::-1] if closing == ramp else (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, closing, dtype=np.float32)))[::-1]
     start = max(0, int((first - LEAD_GATE) * sample_rate))
     if start > 0:
         audio[:start] = 0.0
         audio[start:start + ramp] *= rise[: max(0, min(ramp, audio.size - start))]
     end = int((last + RELEASE) * sample_rate)
     if end < audio.size:
-        fall = rise[::-1][: max(0, min(ramp, audio.size - end))]
+        fall = fall_ramp[: max(0, min(closing, audio.size - end))]
         audio[end:end + fall.size] *= fall
         audio[end + fall.size:] = 0.0
     return audio
 
 
+def check_pitch_follow(value: Any) -> float:
+    """``pitch_follow`` as the engines use it (single precision); it must be a number from 0 to 1."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)) or not 0.0 <= float(value) <= 1.0:
+        raise ValueError(f"pitch_follow must be a number from 0 to 1; got {value!r}")
+    return float(np.float32(value))
+
+
 def sing(engine: Engine, score: Score | Mapping[str, Any], voice: str, language: str, *, seed: int | None = None,
          steps: int | None = None, sampler: str | None = None, decoder: str | None = None, guidance: float | None = None,
-         register: bool = True, transpose: int = 0, progress: TextIO | None = None, **planning: Any) -> "SynthesisResult":
+         register: bool = True, transpose: int = 0, progress: TextIO | None = None,
+         contours: Sequence[np.ndarray | None] | None = None, pitch_follow: float = 1.0, pitch_level: bool = False,
+         **planning: Any) -> "SynthesisResult":
     """Render a score as one waveform. ``steps``, ``sampler``, ``decoder`` and ``guidance`` default to the bundle's singing
     settings (``controls.delivery_modes.singing``); on a v4 bundle a preferred decoder the bundle does not carry falls
     back to vocos, on a v5 bundle only when the manifest marks that decoder ``required: false``. ``seed``: phrase ``i``
-    draws from ``seed + i``. Extra keyword arguments go to :func:`plan_song`."""
+    draws from ``seed + i``. Extra keyword arguments go to :func:`plan_song`.
+
+    ``contours`` (v5_2 bundles): a pitch contour per phrase of :func:`plan_song`, each [frames, 3] in the melody layout
+    (pitch as (MIDI - 60) / 24 where voiced, voicing probability, voiced flag) or None; a phrase with one is conditioned
+    on it beside the score and decoded with its pitch, a phrase without is sung from the score alone. A bundle that
+    states ``guidance_enabled: false`` sings without guidance: a ``guidance`` other than 1 is refused.
+
+    ``pitch_follow`` and ``pitch_level`` act on a phrase whose contour the bundle's pitch graph samples
+    (``controls.delivery_modes.singing.pitch_model``); a bundle without that graph, and a phrase given its own contour,
+    ignore them. The graph samples each frame's offset from the written note: the drift, glides between notes and
+    vibrato of a take. ``pitch_level`` subtracts each phrase's median offset (read inside the notes, away from their
+    edges) from the whole phrase, so the phrase sits on the written pitch while glides and vibrato keep their shape;
+    useful when several voices sing the same passage. ``pitch_follow`` (0 to 1, after the level) is the share of the
+    offset that is kept: 1 keeps it all, 0 sings the written notes with the sampled voicing. Below 1 each change of note
+    is also spread over about 70 ms as a raised cosine, weighted ``1 - pitch_follow``, so the notes do not step. The
+    flow's contour and the decoder's pitch both come from the result. The defaults leave the sampled contour as it is."""
     from .runtime import SynthesisResult
+    pitch_follow = check_pitch_follow(pitch_follow)
     plan = plan_song(score, engine, voice, language, register=register, transpose=transpose, **planning)
+    rules = sung_rules(engine)
     singing = engine.singing
     steps = int(steps or singing.get("steps") or 8)
     sampler = str(sampler or singing.get("sampler") or "heun").lower()
     if sampler not in ("heun", "euler"):
         raise ValueError(f"Unsupported sampler {sampler!r}; choose heun or euler")
-    preferred = str(singing.get("decoder") or "vocos")
+    preferred = str(singing.get("decoder") or engine.default_decoder)
     if decoder is None:
         needed = engine.v5 and engine.decoders.get(preferred, {}).get("required") is not False
-        decoder = preferred if engine.decoder_graphs.get(preferred) or needed else "vocos"
+        decoder = preferred if engine.decoder_graphs.get(preferred) or needed else engine.default_decoder
     if not engine.decoder_graphs.get(decoder):
         raise ValueError(f"This bundle has no {decoder!r} decoder; it has {', '.join(k for k, v in engine.decoder_graphs.items() if v)}")
     if guidance is None and engine.v5 and "guidance" not in singing:
         raise ValueError("This bundle states no singing guidance (controls.delivery_modes.singing.guidance); pass guidance")
     guidance = float(singing.get("guidance", 1.0) if guidance is None else guidance)
+    if singing.get("guidance_enabled") is False:
+        if guidance != 1.0:
+            raise ValueError("This bundle sings without guidance (controls.delivery_modes.singing.guidance_enabled is false); "
+                             "leave guidance unset")
+        guidance = 1.0
+    if contours is not None and len(contours) != len(plan.phrases):
+        raise ValueError(f"contours must give one entry per phrase ({len(plan.phrases)}); got {len(contours)}")
+    if contours is not None and not engine.v5_2 and any(c is not None for c in contours):
+        raise ValueError("This bundle's flow takes no pitch contour; it sings from the score alone")
     guidance_steps = str(singing.get("guidance_steps") or "all")
     if guidance_steps not in GUIDANCE_STEPS:
         raise ValueError(f"Unknown controls.delivery_modes.singing.guidance_steps {guidance_steps!r}; "
@@ -757,19 +1027,29 @@ def sing(engine: Engine, score: Score | Mapping[str, Any], voice: str, language:
         rng = np.random.default_rng(None if seed is None else int(seed) + item.index)
         result = engine.synthesize_sentence(item.sentence, voice=voice, language=language, delivery=delivery, steps=steps, sampler=sampler,
                                             rng=rng, durations=item.durations, melody=item.melody, delivery_mode=plan.mode_id,
-                                            guidance=guidance, guidance_until=GUIDANCE_STEPS[guidance_steps])
-        audio = gate_phrase(engine.decode(result.latents, voice=voice, language=language, decoder=decoder), sample_rate,
-                            first=phrase.notes[0].start, last=max(n.end for n in phrase.notes if not n.rest))
+                                            guidance=guidance, guidance_until=GUIDANCE_STEPS[guidance_steps],
+                                            contour=None if contours is None else contours[item.index],
+                                            pitch_follow=pitch_follow, pitch_level=bool(pitch_level))
+        audio = engine.decode(result.latents, voice=voice, language=language, decoder=decoder, pitch=result.pitch, sung=True, rng=rng)
+        # The closing rest is gated after the last note, unless the bundle declares that a phrase only fades out at its end.
+        if rules and rules["fade"] is not None:
+            audio = gate_phrase(audio, sample_rate, first=phrase.notes[0].start, fade=rules["fade"],
+                                last=audio.size / sample_rate - RELEASE - rules["fade"] - rules["tail"])
+        else:
+            audio = gate_phrase(audio, sample_rate, first=phrase.notes[0].start, last=max(n.end for n in phrase.notes if not n.rest))
         offset = int(round(phrase.start * sample_rate))
         if offset < 0:
             audio, offset = audio[-offset:], 0
         count = min(audio.size, song.size - offset)
         song[offset:offset + count] += audio[:count]
         rendered.append(dict(item.to_dict(), bucket=result.bucket, seconds=round(audio.size / sample_rate, 3),
-                             seed=None if seed is None else int(seed) + item.index))
+                             seed=None if seed is None else int(seed) + item.index,
+                             **({"contour_source": result.metadata["contour_source"]} if "contour_source" in result.metadata else {})))
     song = np.clip(song[:int(math.ceil(plan.seconds * sample_rate))], -1.0, 1.0)
     metadata = dict(plan.to_dict(), phrases=rendered, steps=steps, sampler=sampler, decoder=decoder, guidance=guidance, seed=seed,
                     graph_contract=engine.graph_contract)
     if guidance_steps != "all":
         metadata.update(guidance_steps=guidance_steps)
+    if pitch_follow != 1.0 or pitch_level:
+        metadata.update(pitch_follow=pitch_follow, pitch_level=bool(pitch_level))
     return SynthesisResult(audio=song, sample_rate=sample_rate, metadata=metadata)

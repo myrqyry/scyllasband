@@ -1,6 +1,6 @@
 """Bundle contract: what a Scylla's Band model bundle must contain for this runtime.
 
-Three graph contracts are accepted:
+Five graph contracts are accepted:
 
 - ``scyllasband_measured_controls_v3``: the spoken model. The flow (``vector_estimator[_N]``) takes ``VECTOR_INPUTS``.
 - ``scyllasband_measured_controls_v4``: the same graphs plus singing. The flow takes ``VECTOR_INPUTS_V4``, which adds the
@@ -13,6 +13,52 @@ Three graph contracts are accepted:
   list the ones speech may use, ``controls_absent.styles`` those of them that take neither intensity nor pace.
   The pitch graphs also take the contour rendered so far as a prefix. A bucket may name any decoder that
   ``controls.decoders`` declares.
+- ``scyllasband_measured_controls_v5_2``: the v5 contract with a decoder that takes pitch and noise. The flow takes one more
+  input, ``expanded_contour`` (f32 [1, frames, 3]: zeros for speech; for a sung target the pitch contour beside the score,
+  or zeros), and the vocoder graphs take ``VOCODER_INPUTS_V5_2``: the latents and their mask, ``f0`` (Hz, one value per
+  256-sample block, two per latent frame) and ``noise`` (unit normal, one value per output sample). The runtime prepares
+  ``f0`` as ``controls.decoders.<name>.f0`` states. Beside the graphs, such a bundle may declare (each applies only where
+  it is declared):
+
+  - ``controls.delivery_modes.flow_ids`` {style: row}: the rows the flow graph takes, where they differ from ``ids`` (the
+    rows of the duration and pitch graphs); a style listed there alone (the sung row) is the flow's only;
+  - ``controls.creak_rule`` {default, target, min_median_st, sonorant_chars, styles}: unvoiced stretches inside vowels of
+    a spoken pitch contour are shortened before the flow sees it; a request can turn it on or off. Two optional parts:
+    ``statement_end`` {skip: "last_stretch", ends: [end tokens]}: the frames of the last vowel or sonorant stretch in front
+    of each of those tokens keep their sampled flags, and the rule measures and shortens the remaining vowel and sonorant
+    frames only; ``applies`` {by: "voice", voices: [...]}: the rule runs for the voices listed and for no other, in place
+    of the ``min_median_st`` test;
+  - ``controls.edge_silence`` {default, styles, ramp_samples}: in those styles the audio before a request's first
+    sounding phone and after its last one is faded to silence; a request can turn it on or off;
+  - ``controls.delivery.duration_pace_default`` {mode: "absent"}: when the pace of a request is 0, the duration graph
+    takes the pace slot (delivery slot 1) as absent, value 0; the pitch and flow graphs take the delivery unchanged.
+    With ``scale`` {per_unit} beside that mode, the duration graph takes the pace slot as absent at every pace, and the
+    frames it predicts for every phone but ``<sil>`` are multiplied by exp(per_unit x pace) before rounding (a spoken
+    phone keeps at least one frame; pauses follow ``controls.pace_pauses`` as before); the pitch and flow graphs take
+    the delivery unchanged. With ``uncontrolled_styles: true`` inside ``scale``, a request in a style of
+    ``controls_absent.styles`` may give a pace: it is applied as the same scale of the style's durations (speech and
+    pauses) and reaches no graph, whose slots stay absent; intensity is still not taken. The ``speed`` of a request is
+    a separate factor: the predicted frames are multiplied by 1 / speed and by the pace's scale together, then rounded
+    once. A runtime that does not read ``scale`` treats the key as mode "absent" alone;
+  - ``controls.delivery.intensity_scale`` {default, voices: {voice: scale}}: the intensity of a request, after its range
+    and the voice's default, is multiplied by the voice's scale (``default`` for a voice not listed, 1 when that is not
+    given) before it is clipped and packed for the graphs; ranges, defaults and requests keep their own units;
+  - under ``controls.delivery_modes.singing``: ``guidance_enabled`` (false: no guidance), ``pitch_model`` (a pitch graph
+    per bucket that samples the contour of a phrase sung from the score; its inputs, sampler and packing), and the
+    planning rules ``timing``, ``phrase_room``, ``phrase_fade``, ``gap_marks``, ``diction``, ``consonant_fit`` and
+    ``beat_shift`` (:func:`scyllasband.singing.sung_rules`).
+- ``scyllasband_measured_controls_v5_3``: the v5_2 contract (same graphs and inputs, every key above) for a model trained
+  with non-verbal marks. Such a bundle must declare ``controls.nonverbal_marks`` {marker: {token}, long: {token}, words,
+  long_words, languages, enabled, default}: in front of the phones of every typed word of ``words`` the phone sequence
+  gets the marker token, and after it the long token when the word is one of ``long_words``. A word is compared on its
+  ASCII letters alone, lower case ("Uh-huh" is ``uhhuh``; each word of "ha ha" is marked on its own), as the text reaches
+  the G2P (after the spelling rules for non-verbal words). Both tokens are in the phone vocabulary, own no frames, are
+  not spoken phones and count as context phones; a marked word is one word group, and its word start is its first phone
+  after the marks. The flow and pitch graphs see a mark as a modifier-event bit (each mark has its own bit, in the order
+  of the vocabulary ids; ``marker.modifier_bit`` and ``long.modifier_bit``, where given, must be those) on the frames of
+  the phones from the mark to the next ``<...>`` token. ``languages`` limits the marks to those languages ("en" covers
+  "en_us" and "en_gb"; not given: every language); ``enabled`` false or a ``default`` other than "typed" turns them off.
+  Sung lyrics take no marks.
 
 ``CONTRACT_VERSION`` stays ``1.0.0``: it names the manifest layout (assets, components, buckets, controls), which v4 bundles
 keep; what changed is the graph contract, which the manifest declares separately and the runtime reads per bundle. A v3
@@ -29,8 +75,14 @@ CONTRACT_VERSION = "1.0.0"
 GRAPH_CONTRACT = "scyllasband_measured_controls_v3"
 GRAPH_CONTRACT_V4 = "scyllasband_measured_controls_v4"
 GRAPH_CONTRACT_V5 = "scyllasband_measured_controls_v5"
+GRAPH_CONTRACT_V5_2 = "scyllasband_measured_controls_v5_2"   # v5 with a decoder that takes pitch and noise
+GRAPH_CONTRACT_V5_3 = "scyllasband_measured_controls_v5_3"   # v5_2 for a model trained with non-verbal marks
 GRAPH_CONTRACTS_V5 = (GRAPH_CONTRACT_V5, "scyllasband_measured_controls_v5_1")   # one contract under either name
-GRAPH_CONTRACTS = (GRAPH_CONTRACT, GRAPH_CONTRACT_V4, *GRAPH_CONTRACTS_V5)
+# The contracts whose decoder takes pitch and noise and whose flow takes the sung contour.
+GRAPH_CONTRACTS_V5_2 = (GRAPH_CONTRACT_V5_2, GRAPH_CONTRACT_V5_3)
+# Every contract with the v5 tables (identity vectors, style rows, the pitch prefix, pause marks).
+GRAPH_CONTRACTS_V5_FAMILY = (*GRAPH_CONTRACTS_V5, *GRAPH_CONTRACTS_V5_2)
+GRAPH_CONTRACTS = (GRAPH_CONTRACT, GRAPH_CONTRACT_V4, *GRAPH_CONTRACTS_V5_FAMILY)
 DURATION_INPUTS = ("span_phone_ids", "span_segment_ids", "span_mask", "voice_id", "language_id", "delivery_values", "delivery_present")
 CONTEXT_INPUTS = ("span_context_phone_ids", "span_context_segment_ids", "span_context_mask")
 EVENT_INPUTS = ("expanded_boundary_event_ids", "expanded_modifier_event_ids", "expanded_phone_phase", "expanded_phone_log_duration",
@@ -51,6 +103,11 @@ DURATION_INPUTS_V5 = (*DURATION_INPUTS, IDENTITY_INPUT, STYLE_INPUT)
 VECTOR_INPUTS_V5 = (*VECTOR_INPUTS, IDENTITY_INPUT, DELIVERY_MODE_INPUT)
 PITCH_INPUTS_V5 = (*PITCH_INPUTS, "prefix_latents", "prefix_mask", IDENTITY_INPUT, DELIVERY_MODE_INPUT)
 VOCODER_INPUTS = ("latents", "latent_mask", "voice_id", "language_id", "emotion_id")
+# v5_2: the flow also takes the sung pitch contour (``expanded_contour`` f32 [1, frames, 3]; zeros for speech), and the
+# decoder takes pitch and noise (``f0`` f32 [1, 2 * frames] in Hz, ``noise`` f32 [1, frames * 512]) instead of the three ids.
+CONTOUR_INPUT = "expanded_contour"
+VECTOR_INPUTS_V5_2 = (*VECTOR_INPUTS_V5, CONTOUR_INPUT)
+VOCODER_INPUTS_V5_2 = ("latents", "latent_mask", "f0", "noise")
 COMPONENT_INPUTS = {"g2p": ("text",), "duration_predictor": DURATION_INPUTS, "vector_context_encoder": CONTEXT_INPUTS,
                     "pitch_context_encoder": CONTEXT_INPUTS}
 OPTIONAL_BUCKET_COMPONENTS = {"vocoder_bigvgan": VOCODER_INPUTS}   # bucket key -> inputs; validated only when a bucket names one
@@ -70,8 +127,11 @@ def load_manifest(bundle_dir: str | Path) -> dict[str, Any]:
 
 
 def vector_inputs(graph_contract: str | None) -> tuple[str, ...]:
-    """The flow's inputs under a graph contract: v4 adds the delivery mode id (v3 has none), v5 the identity vector."""
-    if graph_contract in GRAPH_CONTRACTS_V5:
+    """The flow's inputs under a graph contract: v4 adds the delivery mode id (v3 has none), v5 the identity vector, v5_2
+    the sung contour."""
+    if graph_contract in GRAPH_CONTRACTS_V5_2:
+        return VECTOR_INPUTS_V5_2
+    if graph_contract in GRAPH_CONTRACTS_V5_FAMILY:
         return VECTOR_INPUTS_V5
     return VECTOR_INPUTS_V4 if graph_contract == GRAPH_CONTRACT_V4 else VECTOR_INPUTS
 
@@ -96,20 +156,33 @@ def validate_bundle_layout(bundle_dir: str | Path) -> dict[str, Any]:
     if not buckets:
         raise BundleError("Bundle declares no latent-frame buckets")
     expected = dict(COMPONENT_INPUTS)
-    v5 = graph_contract in GRAPH_CONTRACTS_V5
+    v5 = graph_contract in GRAPH_CONTRACTS_V5_FAMILY
+    vocoder_inputs = VOCODER_INPUTS_V5_2 if graph_contract in GRAPH_CONTRACTS_V5_2 else VOCODER_INPUTS
     optional_keys = dict(OPTIONAL_BUCKET_COMPONENTS)
     if v5:
         expected["duration_predictor"] = DURATION_INPUTS_V5
         _validate_v5(bundle_dir, manifest)
+        if graph_contract in GRAPH_CONTRACTS_V5_2:
+            _validate_v5_2(manifest)
+        _validate_nonverbal_marks(bundle_dir, manifest, required=graph_contract == GRAPH_CONTRACT_V5_3)
         # Any decoder the manifest declares may be named by a bucket under its component's base name.
         for spec in (controls.get("decoders") or {}).values():
             if str(spec.get("component") or "vocoder") != "vocoder":
-                optional_keys[str(spec["component"])] = VOCODER_INPUTS
+                optional_keys[str(spec["component"])] = vocoder_inputs
     optional: dict[str, tuple[str, ...]] = {}
+    # A speech decoder that declares a window (controls.decoders.<name>.window) decodes every length through its window's
+    # graph, so a bucket may leave it out; at least one bucket names it.
+    windowed = any(spec.get("component", "vocoder") == "vocoder" and int((spec.get("window") or {}).get("frames", 0)) > 0
+                   for spec in (controls.get("decoders") or {}).values())
+    if windowed and not any(bucket.get("vocoder") for bucket in buckets):
+        raise BundleError("Bundle buckets name no vocoder (a windowed decoder needs its window's bucket)")
     for bucket in buckets:
         expected[str(bucket["vector_estimator"])] = vector_inputs(graph_contract)
         expected[str(bucket["pitch_estimator"])] = PITCH_INPUTS_V5 if v5 else PITCH_INPUTS
-        expected[str(bucket["vocoder"])] = VOCODER_INPUTS
+        if not bucket.get("vocoder") and not windowed:
+            raise BundleError(f"Bundle bucket of {bucket.get('latent_frames')} frames names no vocoder")
+        if bucket.get("vocoder"):
+            expected[str(bucket["vocoder"])] = vocoder_inputs
         for key, inputs in optional_keys.items():
             if bucket.get(key):
                 optional[str(bucket[key])] = inputs
@@ -174,6 +247,51 @@ def _validate_v5(bundle_dir: Path, manifest: Mapping[str, Any]) -> None:
         vocab = json.loads((bundle_dir / assets["phone_vocab"]).read_text(encoding="utf-8"))
         if marks.get("token") not in dict(vocab.get("token_to_id", vocab)):
             raise BundleError(f"Bundle pause mark {marks.get('token')!r} is not in the phone vocabulary")
+
+
+def _validate_v5_2(manifest: Mapping[str, Any]) -> None:
+    """What a v5_2 bundle declares beside the v5 tables: the decoder behind its ``vocoder`` graphs, with the pitch and noise
+    inputs, and, where it has one, a well-formed creak rule."""
+    controls = manifest.get("controls") or {}
+    decoders = controls.get("decoders")
+    main = [name for name, spec in (decoders or {}).items() if str((spec or {}).get("component") or "vocoder") == "vocoder"]
+    if len(main) != 1:
+        raise BundleError("A bundle under this graph contract must declare the decoder behind its vocoder graphs "
+                          "(one entry of controls.decoders with component 'vocoder')")
+    if tuple(decoders[main[0]].get("inputs") or ()) != VOCODER_INPUTS_V5_2:
+        raise BundleError(f"Bundle decoder {main[0]!r} must declare the inputs {list(VOCODER_INPUTS_V5_2)}")
+    rule = controls.get("creak_rule")
+    if rule is None:
+        return
+    try:
+        target, floor = float(rule["target"]), float(rule["min_median_st"])
+        well_formed = 0.0 < target < 1.0 and floor == floor and isinstance(rule["sonorant_chars"], str) and bool(rule["sonorant_chars"])
+    except (KeyError, TypeError, ValueError):
+        well_formed = False
+    if not well_formed or not isinstance(rule.get("default"), bool):
+        raise BundleError("Bundle controls.creak_rule must give default (true or false), target (between 0 and 1), min_median_st and "
+                          "sonorant_chars")
+
+
+def _validate_nonverbal_marks(bundle_dir: Path, manifest: Mapping[str, Any], *, required: bool) -> None:
+    """``controls.nonverbal_marks`` where a bundle declares it (a v5_3 bundle must): both tokens in the phone vocabulary, a
+    word list, and the long words among the words."""
+    controls, assets = manifest.get("controls") or {}, manifest.get("assets") or {}
+    marks = controls.get("nonverbal_marks")
+    if marks is None:
+        if required:
+            raise BundleError("A bundle under this graph contract must declare controls.nonverbal_marks (marker.token, long.token, words)")
+        return
+    words = marks.get("words") if isinstance(marks, Mapping) else None
+    if not isinstance(words, list) or not words or not isinstance(marks.get("long_words", []), list):
+        raise BundleError("Bundle controls.nonverbal_marks must give marker.token, long.token and words (a list), and long_words as a list")
+    vocab = json.loads((bundle_dir / assets["phone_vocab"]).read_text(encoding="utf-8"))
+    vocab = dict(vocab.get("token_to_id", vocab))
+    tokens = [(marks.get(key) or {}).get("token") if isinstance(marks.get(key), Mapping) else None for key in ("marker", "long")]
+    if any(token not in vocab for token in tokens):
+        raise BundleError(f"Bundle non-verbal marks {tokens[0]!r} and {tokens[1]!r} are not both in the phone vocabulary")
+    if not set(marks.get("long_words", [])) <= set(words):
+        raise BundleError("Bundle controls.nonverbal_marks.long_words must be among its words")
 
 
 def _release(controls: Mapping[str, Any]) -> str | None:

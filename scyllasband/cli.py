@@ -63,6 +63,11 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
                                   ("plan", _plan, "print the sentence plan as JSON")):
         command = sub.add_parser(name, help=help_text, allow_abbrev=False)
         _add_synthesis_args(command, group=name == "group-speak")
+        if name == "speak":
+            from .voice_style import STYLE_PRESETS
+            expression = command.add_mutually_exclusive_group()
+            expression.add_argument("--expression", choices=list(STYLE_PRESETS), help="local expressive audition preset")
+            expression.add_argument("--expression-file", type=Path, help="local schema-2 expression JSON")
         command.set_defaults(func=func)
 
     sing = sub.add_parser("sing", help="sing a melody score (JSON) into a WAV file; needs a v4 bundle", allow_abbrev=False)
@@ -84,6 +89,12 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     sing.add_argument("--transpose", type=int, default=0, help="semitones added to the whole score (to put it in the voice's key) "
                                                                 "before the octave register")
     sing.add_argument("--no-register", action="store_true", help="sing the score in the octave it is written in")
+    sing.add_argument("--pitch-level", action="store_true",
+                      help="on a bundle that samples the pitch contour from the score: centre each phrase on the written pitch (its "
+                           "median offset from the notes is removed; glides and vibrato keep their shape)")
+    sing.add_argument("--pitch-follow", type=float, default=1.0, metavar="0..1",
+                      help="on a bundle that samples the pitch contour from the score: the share of the sampled offset from the "
+                           "written notes that is kept; 1 (default) keeps it all, 0 sings the written notes")
     sing.add_argument("--no-progress", action="store_true")
     sing.set_defaults(func=_sing)
     return parser
@@ -109,13 +120,23 @@ def _add_synthesis_args(parser: argparse.ArgumentParser, *, group: bool) -> None
                                                    "deviations (-2 to 2; default: the voice's own)")
     parser.add_argument("--pitch", type=float, help="pitch shift in semitones (-2 to 2; default 0)")
     parser.add_argument("--delivery", help="the same as one string, e.g. intensity=1,pace=-0.5,pitch=0")
+    parser.add_argument("--viseme-profiles", help="comma-separated ovr,arkit,live2d mouth tracks (local native engine only)")
     parser.add_argument("--style", help="speech style: spoken (default) or another of the bundle's speech styles")
+    parser.add_argument("--no-creak-rule", dest="creak_rule", action="store_const", const=False, default=None,
+                        help="turn off the bundle's creak rule (controls.creak_rule; on where the bundle says so), which shortens "
+                             "the unvoiced stretches inside vowels before the voice is rendered; no effect on a bundle without one")
+    parser.add_argument("--no-edge-silence", dest="edge_silence", action="store_const", const=False, default=None,
+                        help="turn off the bundle's edge-silence rule (controls.edge_silence; on where the bundle says so), which "
+                             "fades the audio before the first and after the last sounding phone of a request to silence in the "
+                             "styles the bundle names; no effect on a bundle without one")
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--steps", type=int)
     parser.add_argument("--sampler", choices=SUPPORTED_SAMPLERS)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--pause-ms", type=float, default=0.0, help="extra silence when the voice, language or delivery changes")
+    parser.add_argument("--punctuation-pause-ms", type=float, default=0.0,
+                        help="native-only punctuation floor, 0–500 ms at speed 1; zero preserves model timing")
     parser.add_argument("--no-normalize-text", action="store_true")
     parser.add_argument("--no-progress", action="store_true")
 
@@ -174,7 +195,16 @@ def _speak(args: argparse.Namespace) -> int:
     runtime = _runtime(args)
     records = records_from_text(_read_text(args), voice=args.voice, language=args.language, delivery=args.delivery,
                                 intensity=args.intensity, pace=args.pace, pitch=args.pitch)
-    result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args))
+    expression_name = getattr(args, "expression", None)
+    expression_file = getattr(args, "expression_file", None)
+    if expression_name is not None or expression_file is not None:
+        from .voice_style import STYLE_PRESETS, load_style, render_expression
+        expression = STYLE_PRESETS[expression_name] if expression_name else load_style(expression_file)
+        result = render_expression(runtime, records, expression, normalize=not args.no_normalize_text,
+                                   progress=_progress(args), **_options(args, runtime=runtime))
+    else:
+        result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args),
+                                        **_options(args, runtime=runtime))
     _write_outputs(args, result.audio, result.sample_rate, result.metadata)
     return 0
 
@@ -189,7 +219,8 @@ def _group_speak(args: argparse.Namespace) -> int:
                                 default_delivery=default)
     if not records:
         raise ValueError("No speakable group-speak lines found")
-    result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args))
+    result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args),
+                                    **_options(args, runtime=runtime))
     _write_outputs(args, result.audio, result.sample_rate, result.metadata)
     return 0
 
@@ -202,7 +233,8 @@ def _stream(args: argparse.Namespace) -> int:
         args.output.mkdir(parents=True, exist_ok=True)
     sink = args.events.open("w", encoding="utf-8") if args.events else sys.stdout
     try:
-        for event in runtime.synthesize_stream(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args)):
+        for event in runtime.synthesize_stream(records, normalize=not args.no_normalize_text, progress=_progress(args),
+                                               **_options(args, runtime=runtime)):
             payload = event.to_dict()
             if event.type == "audio_chunk" and args.output is not None and event.chunk is not None:
                 path = args.output / f"{event.chunk.chunk_id}.wav"
@@ -224,7 +256,8 @@ def _sing(args: argparse.Namespace) -> int:
     score = json.loads(args.score.read_text(encoding="utf-8"))
     runtime = _runtime(args)
     result = runtime.sing(score, args.voice, args.language, seed=args.seed, steps=args.steps, sampler=args.sampler, decoder=decoder,
-                          guidance=args.guidance, register=not args.no_register, transpose=args.transpose, progress=_progress(args))
+                          guidance=args.guidance, register=not args.no_register, transpose=args.transpose, progress=_progress(args),
+                          pitch_follow=args.pitch_follow, pitch_level=args.pitch_level)
     _write_outputs(args, result.audio, result.sample_rate, result.metadata)
     return 0
 
@@ -265,8 +298,14 @@ def _default_bundle(args: argparse.Namespace) -> Path:
 def _runtime(args: argparse.Namespace):
     """The one place the CLI picks its engine (scyllasband.native.open_runtime)."""
     from .native import open_runtime
-    return open_runtime(args.bundle or _default_bundle(args), engine=getattr(args, "engine", None), backend=args.backend, threads=args.threads,
-                        compute_units=args.compute_units, validate=not args.no_validate_bundle)
+    runtime = open_runtime(args.bundle or _default_bundle(args), engine=getattr(args, "engine", None), backend=args.backend, threads=args.threads,
+                           compute_units=args.compute_units, validate=not args.no_validate_bundle)
+    profiles = getattr(args, "viseme_profiles", None)
+    if profiles is not None:
+        if not hasattr(runtime, "set_viseme_profiles"):
+            raise ValueError("Viseme profiles require the local native engine")
+        runtime.set_viseme_profiles([name.strip() for name in profiles.split(",")])
+    return runtime
 
 
 def _build_native(args: argparse.Namespace) -> int:
@@ -275,9 +314,20 @@ def _build_native(args: argparse.Namespace) -> int:
     return 0
 
 
-def _options(args: argparse.Namespace) -> dict:
-    return dict(steps=args.steps, sampler=args.sampler, speed=args.speed, seed=args.seed, temperature=args.temperature,
-                pause_ms=args.pause_ms, style=args.style)
+def _options(args: argparse.Namespace, runtime=None) -> dict:
+    result = dict(steps=args.steps, sampler=args.sampler, speed=args.speed, seed=args.seed, temperature=args.temperature,
+                  pause_ms=args.pause_ms, style=args.style, creak_rule=getattr(args, "creak_rule", None),
+                  edge_silence=getattr(args, "edge_silence", None))
+    if getattr(args, "punctuation_pause_ms", 0):
+        supports_timing = (
+            getattr(getattr(runtime, "library", None), "has_punctuation_timing", False)
+            if runtime is not None
+            else getattr(args, "engine", None) != "python"
+        )
+        if not supports_timing:
+            raise ValueError("Punctuation timing requires the native engine")
+        result["punctuation_pause_ms"] = args.punctuation_pause_ms
+    return result
 
 
 def _progress(args: argparse.Namespace):

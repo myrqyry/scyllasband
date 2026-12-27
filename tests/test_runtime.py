@@ -562,6 +562,13 @@ class DeliveryTest(unittest.TestCase):
         for low, high in DEFAULT_RANGES.values():
             self.assertTrue(low <= 0.0 <= high)
 
+    def test_a_planned_request_keeps_its_value_for_the_bundle_ranges(self):
+        from scyllasband.planner import normalize_request
+        planned = normalize_request(dict(intensity=3, pace=-5))
+        self.assertEqual(planned, dict(intensity=3.0, pace=-5.0, pitch=None))
+        self.assertEqual(resolve_delivery(planned), dict(intensity=2.0, pace=-2.0, pitch=None))
+        self.assertEqual(resolve_delivery(planned, ranges=dict(intensity=[-3, 3]))["intensity"], 3.0)
+
     def test_v2_axes_and_unknown_keys_are_rejected(self):
         for spec in ("energy=2", "tension=2,pace=1", {"whisper": False}, {"emotion": "joy"}):
             with self.assertRaisesRegex(ValueError, "intensity, pace and pitch"):
@@ -882,6 +889,95 @@ class EngineTest(unittest.TestCase):
                 if "delivery_present" in call:
                     self.assertEqual(call["delivery_present"][0].tolist(), expected, call["name"])
 
+    def test_a_bundle_may_take_a_pace_of_zero_as_absent_on_the_duration_graph(self):
+        block = dict(z_scale=5.0, z_limit=2.5, min_spoken_phones=4, ranges=dict(DEFAULT_RANGES),
+                     defaults=dict(scylla=dict(intensity=0.0, pace=0.0, pitch=0.0)))
+        declared = dict(block, duration_pace_default=dict(mode="absent"))
+        short = Sentence(phones=["<sil>", "ˈ", "a", "b", "a", "<end_stmt>", "<sil>"], word_starts=[])   # 3 spoken phones
+        long = Sentence(phones=["<sil>", "a", "b", "a", "b", "<end_stmt>", "<sil>"], word_starts=[])     # 4
+        both, intensity_only, neither = [True, True, False, False, False], [True, False, False, False, False], [False] * 5
+        for delivery, request, sentence, duration, others in ((declared, None, long, intensity_only, both),
+                                                              (declared, dict(intensity=1.0, pace=0.0), long, intensity_only, both),
+                                                              (declared, dict(pace=0.5), long, both, both),
+                                                              (declared, dict(pace=-2.0), long, both, both),
+                                                              (declared, None, short, neither, neither),
+                                                              (block, None, long, both, both),
+                                                              (dict(block, duration_pace_default=dict(mode="other")), None, long, both, both)):
+            engine = _fake_engine(delivery=delivery)
+            values = engine.delivery_inputs("scylla", request)[:2]
+            engine.synthesize_sentence(sentence, voice="scylla", language="en_us", delivery=values, steps=1, rng=np.random.default_rng(0))
+            calls = [c for c in engine._fake.calls if "delivery_present" in c]
+            self.assertTrue(any(c["name"] == "duration_predictor" for c in calls) and len(calls) > 1)
+            for call in calls:
+                expected = duration if call["name"] == "duration_predictor" else others
+                self.assertEqual(call["delivery_present"][0].tolist(), expected, (request, call["name"]))
+                self.assertEqual(call["delivery_values"][0].tolist(), values[0][0].tolist(), call["name"])
+            self.assertEqual(values[1][0].tolist(), both)     # the request's own tensors are left as they were
+
+    def test_a_bundle_may_take_pace_as_a_scale_of_the_predicted_speech_frames(self):
+        block = dict(z_scale=5.0, z_limit=2.5, min_spoken_phones=4, ranges=dict(DEFAULT_RANGES),
+                     defaults=dict(scylla=dict(intensity=0.0, pace=0.0, pitch=0.0)))
+        declared = dict(block, duration_pace_default=dict(mode="absent", scale=dict(per_unit=-0.079)))
+        long = Sentence(phones=["<sil>", "a", "ˈ", "b", "a", "b", "<end_stmt>", "<sil>"], word_starts=[])   # 4 spoken phones
+        short = Sentence(phones=["<sil>", "a", "b", "<end_stmt>", "<sil>"], word_starts=[])
+        # 10 frames a phone: speech x exp(-0.079 * pace), pauses x exp(-0.13 * pace); marks and modifiers keep no frames.
+        for pace, speech, pause in ((None, 10, 10), (0.0, 10, 10), (2.0, 9, 8), (1.0, 9, 9), (-1.0, 11, 11), (-2.0, 12, 13), (9.0, 9, 8)):
+            engine = _fake_engine(frames_per_phone=10.0, delivery=declared)
+            request = None if pace is None else dict(intensity=1.0, pace=pace)
+            values = engine.delivery_inputs("scylla", request)[:2]
+            self.assertEqual(engine.durations(long, voice=0, language=0, delivery=values), [pause, speech, 0, speech, speech, speech, 0, pause], pace)
+            # A target too short for the delivery slots is scaled all the same.
+            self.assertEqual(engine.durations(short, voice=0, language=0, delivery=values), [pause, speech, speech, 0, pause], pace)
+            engine = _fake_engine(delivery=declared)
+            engine.synthesize_sentence(long, voice="scylla", language="en_us", delivery=values, steps=1, rng=np.random.default_rng(0))
+            calls = [c for c in engine._fake.calls if "delivery_present" in c]
+            self.assertTrue(any(c["name"] == "duration_predictor" for c in calls) and len(calls) > 1)
+            for call in calls:   # the duration graph never takes the pace; the pitch and flow graphs take it as given
+                duration = call["name"] == "duration_predictor"
+                self.assertEqual(call["delivery_present"][0].tolist(), [True, not duration, False, False, False], (pace, call["name"]))
+                self.assertEqual(call["delivery_values"][0, 0], values[0][0, 0])
+                self.assertEqual(call["delivery_values"][0, 1], 0.0 if duration else values[0][0, 1])
+        # A scale never takes a phone under one frame, and the speed option multiplies on top.
+        engine = _fake_engine(frames_per_phone=1.0, delivery=declared)
+        fast = engine.delivery_inputs("scylla", dict(pace=2.0))[:2]
+        self.assertEqual(engine.durations(short, voice=0, language=0, delivery=fast), [1, 1, 1, 0, 1])
+        engine = _fake_engine(frames_per_phone=10.0, delivery=declared)
+        self.assertEqual(engine.durations(short, voice=0, language=0, delivery=fast, speed=2.0), [4, 4, 4, 0, 4])
+        # Mode "absent" without a scale, a scale beside another mode and a bundle that declares nothing leave the predicted
+        # frames of speech as they are.
+        for delivery in (block, dict(block, duration_pace_default=dict(mode="absent", per_unit=-0.079)),
+                         dict(block, duration_pace_default=dict(mode="absent", scale=-0.079)),
+                         dict(block, duration_pace_default=dict(mode="other", scale=dict(per_unit=-0.079)))):
+            engine = _fake_engine(frames_per_phone=10.0, delivery=delivery)
+            self.assertEqual(engine.durations(short, voice=0, language=0, delivery=engine.delivery_inputs("scylla", dict(pace=2.0))[:2]),
+                             [8, 10, 10, 0, 8])
+
+    def test_a_bundle_may_scale_intensity_per_voice(self):
+        block = dict(z_scale=5.0, z_limit=2.5, min_spoken_phones=4, ranges=dict(DEFAULT_RANGES),
+                     defaults=dict(scylla=dict(intensity=0.5, pace=0.0, pitch=0.0)))
+        sentence = Sentence(phones=["<sil>", "a", "b", "a", "b", "<end_stmt>", "<sil>"], word_starts=[])
+        for scales, request, slot in ((dict(default=0.5, voices=dict(scylla=0.25)), dict(intensity=2.0, pace=1.0), 0.5),
+                                      (dict(default=0.5, voices=dict(ink=0.25)), dict(intensity=2.0, pace=1.0), 1.0),
+                                      (dict(voices=dict(ink=0.25)), dict(intensity=2.0, pace=1.0), 2.0),
+                                      (dict(default=0.5), dict(intensity=-9.0), -1.0),      # the range first, then the scale
+                                      (dict(default=3.0), dict(intensity=2.0), 2.5),        # the graph's own limit last
+                                      (dict(default=0.5), None, 0.25),                      # the voice's default is scaled too
+                                      (None, dict(intensity=2.0), 2.0)):
+            delivery = block if scales is None else dict(block, intensity_scale=scales)
+            engine = _fake_engine(delivery=delivery)
+            values, present, _, resolved = engine.delivery_inputs("scylla", request)
+            self.assertEqual(values[0, 0], np.float32(slot / 5.0), scales)
+            self.assertEqual(values[0, 1], np.float32((request or {}).get("pace", 0.0) / 5.0))
+            self.assertEqual(present[0].tolist(), [True, True, False, False, False])
+            # The resolved request stays in the request's own units.
+            self.assertEqual(resolved["intensity"], 0.5 if request is None else max(-2.0, min(2.0, request["intensity"])))
+            engine.synthesize_sentence(sentence, voice="scylla", language="en_us", delivery=(values, present), steps=1,
+                                       rng=np.random.default_rng(0))
+            calls = [c for c in engine._fake.calls if "delivery_present" in c]
+            self.assertEqual({c["name"].split("_")[0] for c in calls}, {"duration", "pitch", "vector"})
+            for call in calls:
+                self.assertEqual(call["delivery_values"][0, 0], np.float32(slot / 5.0), call["name"])
+
     def test_pace_moves_pauses_even_when_unset(self):
         engine = _fake_engine(frames_per_phone=4.0)
         sentence = Sentence(phones=["<sil>", "a", "b", "<end_stmt>", "<sil>"], word_starts=[])
@@ -1163,7 +1259,7 @@ class StreamingTargetTest(unittest.TestCase):
 # --- fakes --------------------------------------------------------------------------------------------------------------
 class _FakeGraphs:
     """Graph stand-ins with the bundle's input names. The vocoder returns frames * 512 - 256 samples, like the real one;
-    the BigVGAN decoder of a v4 bundle returns frames * 512."""
+    the BigVGAN decoder of a v4 bundle returns frames * 512, and so does a decoder that is fed pitch and noise."""
 
     def __init__(self, frames_per_phone: float):
         self.frames_per_phone, self.calls = frames_per_phone, []
@@ -1185,11 +1281,14 @@ class _FakeGraphs:
                     return np.zeros((1, 512), np.float32)
                 if name == "pitch_context_encoder":
                     return np.zeros((1, 384), np.float32)
-                if name.startswith("pitch_estimator"):
+                if name.startswith(("pitch_estimator", "sung_pitch_estimator")):
                     return -feeds["noise"]
                 if name.startswith("vector_estimator"):
                     return -feeds["noise"]
                 frames = feeds["latents"].shape[-1]
+                if "f0" in feeds:   # a decoder that takes pitch and noise: each sample its block's pitch / 1000 + its noise / 100
+                    valid = np.repeat(feeds["latent_mask"][0], 512)
+                    return np.where(valid, np.repeat(feeds["f0"][0], 256) / 1000 + feeds["noise"][0] / 100, 0.0).astype(np.float32)[None]
                 if name.startswith("vocoder_bigvgan"):
                     if graphs.bigvgan_by_frame:
                         values = np.where(feeds["latent_mask"][0], feeds["latents"][0, 0], 0.0).astype(np.float32)

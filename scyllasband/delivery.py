@@ -81,6 +81,7 @@ def delivery_tensors(resolved: Mapping[str, float], *, z_scale: float = 5.0, z_l
     return values, present
 
 
-def delivery_spec(value: Mapping[str, Any] | str | None = None) -> str:
-    resolved = resolve_delivery(value)
+def delivery_spec(value: Mapping[str, Any] | str | None = None,
+                  ranges: Mapping[str, Any] | None = None) -> str:
+    resolved = resolve_delivery(value, ranges)
     return ",".join(f"{key}={'default' if val is None else repr(float(val))}" for key, val in resolved.items())

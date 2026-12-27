@@ -720,6 +720,397 @@ def v5_cases(rng: random.Random) -> dict:
                 line_table=table, timing=timing, plans=plans, sings=sings, styles=styles, identity=fakes.IDENTITY)
 
 
+def v5_2_cases(rng: random.Random) -> dict:
+    """The rules of a v5_2 bundle against the Python runtime on the fake bundle of tests/test_v5_2.py: pitch per block, the
+    creak rule, the pitch a target keeps, what a decoder that takes pitch and noise is fed, and singing without guidance."""
+    import sys
+    from scyllasband import singing
+    from scyllasband.engine import Engine, creak_trim, speech_block_f0, sung_block_f0
+    sys.path.insert(0, str(REPO / "tests"))
+    spec = importlib.util.spec_from_file_location("scyllasband_test_v5_2", REPO / "tests" / "test_v5_2.py")
+    fakes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fakes)
+    numbers = lambda values: [float(v) for v in np.asarray(values, np.float32).reshape(-1)]  # noqa: E731
+
+    blocks = []
+    for frames in (1, 2, 3, 5, 9, 40):
+        for _ in range(6):
+            hz = (100.0 * 2.0 ** rng_array(rng, frames, 0.0, 2.0)).astype(np.float32)
+            blocks.append(dict(rule="speech", hz=numbers(hz), expected=numbers(speech_block_f0(hz))))
+            voiced = np.asarray([rng.random() < rng.choice([0.2, 0.6, 1.0]) for _ in range(frames)])
+            sung = np.where(voiced, hz * 2, 0.0).astype(np.float32)
+            blocks.append(dict(rule="sung", hz=numbers(sung), expected=numbers(sung_block_f0(sung))))
+    blocks.append(dict(rule="sung", hz=[0.0, 0.0, 0.0], expected=[0.0] * 6))
+
+    creak = []
+    phones_pool = ["<sil>", "a", "b", "h", "l", "o", "w", "<end_stmt>", "ˈ", "ə"]
+    for index in range(120):
+        phones = [rng.choice(phones_pool) for _ in range(rng.randint(1, 14))]
+        durations = [rng.randint(0, 9) for _ in phones]
+        total = sum(durations)
+        line = np.asarray([rng.gauss(0.3 if index % 4 else -1.0, 0.8) for _ in range(total)], np.float32)
+        walk, voicing = 0.0, []
+        for _ in range(total):
+            walk = max(-1.5, min(1.5, walk + rng.gauss(0.0, 0.6)))
+            voicing.append(walk)
+        contour = np.stack([line, np.asarray(voicing, np.float32)]) if total else np.zeros((2, 0), np.float32)
+        rule = dict(target=rng.choice([0.1, 0.1, 0.05, 0.3]), min_median_st=7.0, sonorant_chars="aolwə")
+        out, record = creak_trim(contour, phones, durations, scale=6.0, center=10.0, voiced_threshold=0.5, **rule)
+        creak.append(dict(contour=numbers(contour), phones=phones, durations=durations, rule=rule, expected=numbers(out), record=record))
+
+    bundles: dict[str, dict] = {}
+
+    def engine_of(name: str, **options):
+        engine = fakes._engine(**options)
+        bundles.setdefault(name, _bundle_files(Path(engine._tmp.name) / "bundle"))
+        return engine
+
+    def old_vocoder(manifest):
+        manifest["components"]["vocoder_8"]["inputs"] = ["latents", "latent_mask", "voice_id", "language_id", "emotion_id"]
+
+    def undeclared(manifest):
+        del manifest["controls"]["decoders"]
+
+    def broken_rule(manifest):
+        manifest["controls"]["creak_rule"]["target"] = 1.5
+    refused = []
+    for name, mutate in (("old_vocoder", old_vocoder), ("undeclared", undeclared), ("broken_rule", broken_rule)):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundles[name] = _bundle_files(fakes._v5_2_bundle(Path(tmp), mutate=mutate))
+        refused.append(name)
+
+    engine = engine_of("default", **fakes.WIDE)
+    engine_of("no_rule", creak=None, **fakes.WIDE)
+    engine_of("rule_off", creak=dict(fakes.CREAK_RULE, default=False), **fakes.WIDE)
+    pitch = []
+    for shift in (0.0, 2.0, -1.5):
+        contour = np.stack([rng_array(rng, 12, -1.5, 3.0), rng_array(rng, 12, -1.0, 1.0)]).astype(np.float32)
+        melody = np.stack([rng_array(rng, 12, -0.5, 0.5), rng_array(rng, 12, 0.0, 1.0),
+                           np.asarray([float(rng.random() < 0.7) for _ in range(12)])], -1).astype(np.float32)
+        pitch.append(dict(contour=numbers(contour), shift=shift, speech=numbers(engine.speech_pitch(contour, "scylla", shift)),
+                          melody=numbers(melody), sung=numbers(engine.sung_pitch(melody))))
+
+    decodes = []
+    for frames, left, sung in ((3, 0, False), (3, 6, False), (7, 2, False), (5, 0, True), (12, 6, False)):
+        latents, context = np.full((24, frames), 0.5, np.float32), np.full((24, left), 0.25, np.float32)
+        hz = (100.0 * 2.0 ** rng_array(rng, frames, 0.0, 2.0)).astype(np.float32)
+        if sung:
+            hz[[0, 3]] = 0.0
+        left_hz = (100.0 * 2.0 ** rng_array(rng, left, 0.0, 2.0)).astype(np.float32)
+        engine._fake.calls.clear()
+        audio = engine.decode(latents, voice="scylla", language="en_us", left=context if left else None, pitch=hz,
+                              left_pitch=left_hz if left else None, sung=sung, rng=np.random.default_rng(0))
+        call = engine._fake.calls[-1]
+        valid = int(call["latent_mask"].sum())
+        decodes.append(dict(frames=frames, left=left, sung=sung, pitch=numbers(hz), left_pitch=numbers(left_hz), graph=call["name"],
+                            bucket=int(call["latents"].shape[-1]), valid=valid, samples=int(audio.size),
+                            blocks=numbers(call["f0"][0, 2 * (valid - frames):2 * valid])))
+
+    sung = engine_of("sung")
+    result = singing.sing(sung, fakes.SCORE, "scylla", "en_us", seed=5, pad=fakes.PAD)
+    flows = [c for c in sung._fake.calls if c["name"].startswith("vector_estimator")]
+    sing_case = dict(score=fakes.SCORE, flow_calls=len(flows), modes=sorted({int(c["delivery_mode_id"][0]) for c in flows}),
+                     decoder=result.metadata["decoder"], steps=result.metadata["steps"], guidance=result.metadata["guidance"],
+                     frames=[p["frames"] for p in result.metadata["phrases"]], samples=int(result.audio.size))
+    plan = singing.plan_song(fakes.SCORE, sung, "scylla", "en_us", pad=fakes.PAD)
+    sing_case["plan"] = [dict(phones=list(item.sentence.phones), durations=list(item.durations), word_starts=list(item.sentence.word_starts),
+                              end=item.phrase.end) for item in plan.phrases]
+    marked = singing.mark_sounded_rests(["<sil>", "a", "<sil>", "b", "<sil>", "o", "<sil>"], [20, 3, 15, 2, 14, 4, 30], [3, 5], "<nonverbal>", 15)
+    sing_case["marked"] = [list(part) for part in marked]
+    sing_case["blocks"] = [numbers(sung_block_f0(sung.sung_pitch(item.melody))) for item in plan.phrases]
+    try:
+        singing.sing(sung, fakes.SCORE, "scylla", "en_us", guidance=3.0, pad=fakes.PAD)
+    except ValueError as error:
+        sing_case["guidance_error"] = str(error)
+    from scyllasband.engine import edge_silence
+    edges = []
+    for _ in range(40):
+        phones = [rng.choice(phones_pool) for _ in range(rng.randint(1, 10))]
+        durations = [rng.randint(0, 6) for _ in phones]
+        audio = np.asarray([rng.uniform(0.2, 1.0) for _ in range(4 * sum(durations))], np.float32)
+        lead, tail, ramp = rng.random() < 0.8, rng.random() < 0.8, rng.choice([3, 6, 10])
+        out, lead_samples, tail_samples = edge_silence(audio, phones, durations, lead=lead, tail=tail, ramp=ramp, hop=4)
+        edges.append(dict(audio=numbers(audio), phones=phones, durations=durations, lead=lead, tail=tail, ramp=ramp, expected=numbers(out),
+                          lead_samples=lead_samples, tail_samples=tail_samples))
+    edged = engine_of("edges", edge_silence=dict(default=True, styles=["rap"], ramp_samples=100), **fakes.WIDE)
+    edge_plan = plan_records(records_from_text("wow wow wow. bob wow.", voice="scylla", language=None),
+                             resolve_language=lambda voice, language: "en_us", nonverbal_spellings=True)
+    edge_stream = [event.metadata.get("edge_silence") for event in synthesize_plan_stream(edged, edge_plan, StreamOptions(steps=1, seed=3, style="rap"))
+                   if event.type == "audio_chunk"]
+    # One syllable per note: words of one to four notes over random phones, against singing.score_durations.
+    syllable_timing = []
+    vowel_pool, consonant_pool = ["a", "o", "ə", "ɪ", "ʊ"], ["b", "h", "l", "w", "t", "s"]
+    for _ in range(200):
+        phones, starts, words, notes, at = ["<sil>"], [], [], [], rng.uniform(0.05, 0.3)
+        for w in range(rng.randint(1, 4)):
+            if w:
+                starts.append(len(phones))
+            for _ in range(rng.randint(1, 4)):
+                phones += [rng.choice(consonant_pool) for _ in range(rng.randint(0, 2))]
+                if rng.random() < 0.3:
+                    phones.append("ˈ")
+                phones += [rng.choice(vowel_pool) for _ in range(rng.choice([1, 1, 1, 2, 3]))]
+            phones += [rng.choice(consonant_pool) for _ in range(rng.randint(0, 2))] + ["<sil>"]
+            begin, spans = at, []
+            for _ in range(rng.randint(1, 4)):
+                length = rng.choice([0.05, 0.12, 0.25, 0.5, 0.8])
+                spans.append((at, at + length))
+                at += length
+            words.append((begin, at))
+            notes += [[None if rng.random() < 0.05 else 60, a, b] for a, b in spans]
+            at += rng.choice([0.0, 0.0, 0.3])
+        total = int(round(at * 24000 / 512)) + 2
+        share = rng.choice([0.51, 0.42])
+        expected = singing.score_durations(phones, starts, [singing.Word(f"w{i}", a, b) for i, (a, b) in enumerate(words)], total, share,
+                                           notes=[singing.Note("n", midi, a, b) for midi, a, b in notes])
+        syllable_timing.append(dict(phones=phones, word_starts=starts, words=[list(w) for w in words], notes=notes, total=total, share=share,
+                                    expected=expected))
+    # A bundle with the pitch graph for singing from the score: the pitch each phrase keeps, given noise of all ones.
+    def with_pitch_graph(manifest):
+        inputs = ["noise", "time", "expanded_phone_ids", "voice_id", "latent_mask", "expanded_melody", "expanded_phone_position"]
+        for bucket in manifest["controls"]["target_buckets"]["buckets"]:
+            name = "sung_pitch_estimator" + ("_8" if bucket["latent_frames"] == 8 else "")
+            bucket["sung_pitch_estimator"] = name
+            manifest["components"][name] = dict(artifacts=dict(onnx=dict(path=f"onnx/{name}.onnx", format="onnx")), inputs=inputs,
+                                                outputs=["velocity"], required=False)
+        manifest["controls"]["delivery_modes"]["singing"]["pitch_model"] = dict(bucket_key="sung_pitch_estimator",
+                                                                                sampler=dict(default="heun", steps=3))
+    graphed = engine_of("sung_graph", mutate=with_pitch_graph)
+    (graphed.bundle_dir / "onnx/sung_pitch_estimator.onnx").write_bytes(b"")
+    (graphed.bundle_dir / "onnx/sung_pitch_estimator_8.onnx").write_bytes(b"")
+    bundles["sung_graph"] = _bundle_files(graphed.bundle_dir)
+    pitch_graph = []
+    for item in singing.plan_song(fakes.SCORE, graphed, "scylla", "en_us", pad=fakes.PAD).phrases:
+        result = graphed.synthesize_sentence(item.sentence, voice="scylla", language="en_us", delivery=(np.zeros((1, 5), np.float32), np.zeros((1, 5), bool)),
+                                             steps=1, sampler="euler", durations=item.durations, melody=item.melody, delivery_mode=1,
+                                             pitch_noise=np.ones((2, item.frames), np.float32), noise=np.ones((24, item.frames), np.float32))
+        pitch_graph.append(dict(pitch=numbers(result.pitch), source=result.metadata["contour_source"]))
+    # Sung diction and rules a bundle states itself: the plans the Python planner gives.
+    def stated_rules(manifest):
+        manifest["controls"]["delivery_modes"]["singing"].update(
+            timing=dict(syllable_per_note=True), phrase_room=dict(to_next_phrase=False, last_phrase_seconds=0.1),
+            phrase_fade=dict(fade_seconds=0.01, silent_tail_seconds=0.0), gap_marks=dict(token="<nonverbal>", min_frames=2, after_first_word=True),
+            diction=dict(substitute=dict(o="a", w="l")))
+    stated = engine_of("sung_stated", mutate=stated_rules)
+    stated_plan = [dict(phones=list(item.sentence.phones), durations=list(item.durations), word_starts=list(item.sentence.word_starts), end=item.phrase.end)
+                   for item in singing.plan_song(fakes.SCORE, stated, "scylla", "en_us", pad=fakes.PAD).phrases]
+    stated_song = singing.sing(stated, fakes.SCORE, "scylla", "en_us", seed=5, pad=fakes.PAD)
+    # The consonant fit and the beat shift on random phrases, against the Python functions.
+    fit_classes = dict(affricate=["ab"], stop=["b", "t"], fricative=["h", "s"], liquid=["l", "w"])
+    fit_targets = dict(affricate=[5, 5, 5], stop=[4, 3, 3], fricative=[5, 4, 4], liquid=[4, 4, 5])
+    fit_strip, fit_vowels = "ˈˌː", "aoə"   # the tables a bundle may list: here the stress mark is stripped and d is no class
+    fits = []
+    for _ in range(200):
+        phones, starts = ["<sil>"], []
+        for w in range(rng.randint(1, 4)):
+            if w:
+                starts.append(len(phones))
+            phones += [rng.choice(["a", "o", "ə", "b", "t", "h", "s", "l", "w", "d", "ˈ"]) for _ in range(rng.randint(1, 6))] + ["<sil>"]
+        durations = [0 if p == "ˈ" else rng.randint(0, 12) for p in phones]
+        fitted = singing.consonant_fit(phones, durations, starts, fit_classes, fit_targets, strip=fit_strip, vowels=frozenset(fit_vowels))
+        fits.append(dict(phones=phones, durations=durations, word_starts=starts, fitted=fitted,
+                         shifted=singing.beat_shift(phones, fitted, 3, strip=fit_strip, vowels=frozenset(fit_vowels))))
+    # engine.carried_phase_block over random block pitch; a decode through the decoder's window (8 frames, 2 of context): the
+    # graph, the pitch each call is fed, and the audio's blocks (zero noise on the C++ side: each sample is its block / 1000).
+    from scyllasband.engine import carried_phase_block
+    phase_blocks = []
+    for _ in range(40):
+        count = rng.randint(6, 60)
+        blocks_hz = (100.0 * 2.0 ** rng_array(rng, count, 0.0, 2.5)).astype(np.float32)
+        block = rng.randrange(0, count - 2)
+        step = rng.choice([512 / 4 / 24000, 256 / 4 / 24000])
+        phase_blocks.append(dict(blocks=numbers(blocks_hz), block=block, step=step, expected=carried_phase_block(blocks_hz, block, step)))
+
+    def with_window(manifest):
+        manifest["controls"]["decoders"]["pulse"]["window"] = dict(frames=8, context=2)
+    windowed = engine_of("windowed", mutate=with_window, **fakes.WIDE)
+
+    def window_only(manifest):   # the decoder at the window's bucket only
+        with_window(manifest)
+        for bucket in manifest["controls"]["target_buckets"]["buckets"]:
+            if bucket["latent_frames"] != 8:
+                manifest["components"].pop(bucket.pop("vocoder"))
+    engine_of("window_only", mutate=window_only, **fakes.WIDE)
+    frames, left = 12, 4
+    hz = (100.0 * 2.0 ** rng_array(rng, frames, 0.0, 2.0)).astype(np.float32)
+    left_hz = (100.0 * 2.0 ** rng_array(rng, left, 0.0, 2.0)).astype(np.float32)
+    windowed._fake.calls.clear()
+    window_lead, window_audio = windowed.decode_with_lead(np.full((24, frames), 0.5, np.float32), voice="scylla", language="en_us",
+                                                          left=np.full((24, left), 0.25, np.float32), pitch=hz, left_pitch=left_hz,
+                                                          rng=np.random.default_rng(0), lead=700)
+    window_calls = [c for c in windowed._fake.calls if c["name"].startswith("vocoder")]
+    joined_blocks = speech_block_f0(np.concatenate([left_hz, hz]))
+    windowed_case = dict(frames=frames, left=left, pitch=numbers(hz), left_pitch=numbers(left_hz), lead=700, lead_samples=int(window_lead.size),
+                         graph=window_calls[0]["name"], calls=[numbers(c["f0"][0]) for c in window_calls], samples=int(window_audio.size),
+                         blocks=numbers(joined_blocks[2 * left:]))
+    # streaming.JoinBlend over random targets: what each one plays and carries over, then the passage's end.
+    from scyllasband.streaming import JoinBlend
+    joins = []
+    for _ in range(40):
+        hold, fade = rng.choice([(8, 4), (6, 6), (5, 1), (9, 2), (4, 0)])
+        blend, steps = JoinBlend(hold, fade), []
+        for _ in range(rng.randint(1, 5)):
+            audio = rng_array(rng, rng.randint(0, 3 * hold), -1.0, 1.0).astype(np.float32)
+            lead = rng_array(rng, rng.choice([blend.lead, blend.lead, blend.lead + 3, max(0, blend.lead - 1), 0]), -1.0, 1.0).astype(np.float32)
+            out, carried = blend.push(lead, audio)
+            steps.append(dict(lead=numbers(lead), audio=numbers(audio), out=numbers(out), carried=carried, held=blend.lead))
+        joins.append(dict(hold=hold, fade=fade, steps=steps, finish=numbers(blend.finish())))
+    rap_row, _ = engine.speech_style("rap")
+    stream_records = records_from_text("wow wow wow. bob wow.", voice="scylla", language=None)
+    plan = plan_records(stream_records, resolve_language=lambda voice, language: "en_us", nonverbal_spellings=True)
+    stream_frames = [event.metadata["latent_frames"] for event in synthesize_plan_stream(engine, plan, StreamOptions(steps=1, seed=3))
+                     if event.type == "audio_chunk"]
+    # The pitch settings of a sung request: the offset rule on random phrases, and the pitch the bundle above keeps with them.
+    from scyllasband.engine import sung_pitch_offset
+    pitch_offsets = []
+    for index in range(60):
+        melody_rows, at = [], 0
+        while at < rng.randint(4, 90):
+            count = rng.randint(1, 22)
+            if rng.random() < 0.25:
+                melody_rows += [(0.0, 0.0, 0.0)] * count
+            else:
+                note = rng.randint(-12, 12) / 24.0
+                melody_rows += [(note, j / count, 1.0) for j in range(count)]
+            at += count
+        melody = np.asarray(melody_rows, np.float32)
+        length = melody.shape[0]
+        sounding = melody[:, 2] > 0.5
+        base = np.zeros(length, np.float32)
+        if sounding.any():
+            carried = np.maximum.accumulate(np.where(sounding, np.arange(length), -1))
+            base = melody[np.where(carried < 0, int(np.argmax(sounding)), carried), 0]
+        offset = np.asarray([rng.gauss(rng.choice([-0.2, 0.1]), 0.4) for _ in range(length)], np.float32)
+        voicing = np.asarray([rng.gauss(0.6, 1.0) for _ in range(length)], np.float32)
+        follow, level, glide = rng.choice([1.0, 0.5, 0.25, 0.0]), index % 3 != 0, rng.choice([3.28125, 1.0, 6.5])
+        expected, removed = sung_pitch_offset(offset, voicing, melody, base, follow=follow, level=level, scale=24.0, glide_frames=glide)
+        pitch_offsets.append(dict(melody=numbers(melody), base=numbers(base), offset=numbers(offset), voicing=numbers(voicing), follow=follow,
+                                  level=level, glide=glide, expected=[float(v) for v in expected], removed=removed))
+    pitch_graph_set = []
+    for item in singing.plan_song(fakes.SCORE, graphed, "scylla", "en_us", pad=fakes.PAD).phrases:
+        result = graphed.synthesize_sentence(item.sentence, voice="scylla", language="en_us", delivery=(np.zeros((1, 5), np.float32), np.zeros((1, 5), bool)),
+                                             steps=1, sampler="euler", durations=item.durations, melody=item.melody, delivery_mode=1,
+                                             pitch_noise=np.ones((2, item.frames), np.float32), noise=np.ones((24, item.frames), np.float32),
+                                             pitch_follow=0.25, pitch_level=True)
+        pitch_graph_set.append(dict(pitch=numbers(result.pitch)))
+    return dict(pitch_offsets=pitch_offsets, pitch_graph_set=pitch_graph_set,
+                blocks=blocks, creak=creak, bundles=bundles, refused=refused, pitch=pitch, decodes=decodes, sing=sing_case,
+                rap=dict(row=rap_row, flow_row=engine.flow_rows[rap_row]), edges=edges, edge_stream=edge_stream, joins=joins, phase_blocks=phase_blocks, windowed=windowed_case, syllable_timing=syllable_timing, pitch_graph=pitch_graph, fits=dict(classes=fit_classes, targets=fit_targets, strip=fit_strip, vowels=fit_vowels, cases=fits), stated_plan=stated_plan, stated_samples=int(stated_song.audio.size),
+                stream=dict(records=stream_records, frames=stream_frames))
+
+
+def v5_3_cases(rng: random.Random) -> dict:
+    """Non-verbal marks against the Python runtime on the fake bundle of tests/test_v5_3.py: the marks in the phones, the
+    frames and events of marked phones, the bundles the contract refuses, and what speech gives the graphs."""
+    import sys
+    from scyllasband.runtime import ScyllasBandRuntime
+    sys.path.insert(0, str(REPO / "tests"))
+    spec = importlib.util.spec_from_file_location("scyllasband_test_v5_3", REPO / "tests" / "test_v5_3.py")
+    fakes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fakes)
+    mark, long = fakes.SPAN_MARK, fakes.SPAN_LONG
+    ids = dict(fakes.PHONE_IDS)
+    bits = modifier_bits(ids)
+
+    events, durations = [], []
+    pool = ["a", "b", "h", "o", "ʊ", "ˈ", "ː"]
+    for _ in range(80):
+        phones, word_starts = ["<sil>"], []
+        for word in range(rng.randint(1, 6)):
+            if word:
+                if rng.random() < 0.3:
+                    phones.append(rng.choice(["<pause_comma>", "<end_stmt>", "<end_question>"]))
+                phones.append("<sil>")
+                word_starts.append(len(phones))
+            if rng.random() < 0.6:
+                phones.append(mark)
+                if rng.random() < 0.4:
+                    phones.append(long)
+            phones += [rng.choice(pool) for _ in range(rng.randint(1, 4))]
+        if rng.random() < 0.5:
+            phones.append("<end_stmt>")
+        phones.append("<sil>")
+        values = [rng.choice([rng.uniform(0, 5), 0.4, 2.5]) for _ in phones]
+        values = np.asarray(values, np.float32).tolist()
+        frames = frames_to_durations(values, phones)
+        durations.append(dict(phones=phones, values=values, scale=1.0, pause_scale=1.0, min_pauses=[], min_pause_frames=0.0, expected=frames))
+        expected = frame_events(phones, frames, word_starts, [], ids, bits)
+        events.append(dict(phones=phones, durations=frames, word_starts=word_starts, following=[],
+                           expected={key: value.tolist() for key, value in expected.items()}))
+
+    bundles: dict[str, dict] = {}
+    quiet = dict(pause_marks=dict(token="<nonverbal>", default="none"))
+
+    def engine_of(name: str, frames_per_phone: float = 1.0, **options):
+        engine = fakes._engine(frames_per_phone, **options)
+        bundle = Path(engine._tmp.name) / "bundle"
+        bundles.setdefault(name, _bundle_files(bundle))
+        return engine, bundle
+
+    variants = dict(marked=dict(quiet, **fakes.PASSAGE), unmarked=dict(quiet, contract=fakes.GRAPH_CONTRACT_V5_2, marks=None, **fakes.PASSAGE),
+                    earlier=dict(quiet, contract=fakes.GRAPH_CONTRACT_V5_2, **fakes.PASSAGE),
+                    limited=dict(quiet, marks=dict(fakes.MARKS, languages=["en-GB", "vi"]), **fakes.PASSAGE),
+                    listed=dict(quiet, marks=dict(fakes.MARKS, languages=["vi", "en_us"]), **fakes.PASSAGE),
+                    off=dict(quiet, marks=dict(fakes.MARKS, enabled=False), **fakes.PASSAGE),
+                    untyped=dict(quiet, marks=dict(fakes.MARKS, default="none"), **fakes.PASSAGE),
+                    sounded=dict(fakes.PASSAGE))
+    phonemize = []
+    texts = ["ab oh, ohh. ha ha uh ab", "z ab oh uh ab", "Oh! OHH? oh-h o'h", "uh-huh ab", "ab uhhuh.", "oh", "ohh ohh", "ha ha ha", "haha oh",
+             '"oh" (ohh) ab', "hello below", "z oh", "z oh ohh ab", "uh uh, hello.", "ab, oh; ohh: uh - ha"]
+    for name in ("marked", "unmarked", "earlier", "limited", "listed", "off", "untyped"):
+        engine, _ = engine_of(name, **variants[name])
+        for text in texts:
+            for nonverbal in (True, False):
+                result = engine.phonemize(text, language="en_us", nonverbal=nonverbal)
+                phonemize.append(dict(bundle=name, text=text, nonverbal=nonverbal, phones=result["phones"], word_starts=result["word_starts"],
+                                      word_boundary_candidates=result["word_boundary_candidates"]))
+
+    refused = []
+    plain_vocab = {p: i for i, p in enumerate(fakes.V5_VOCAB)}
+    for name, options in (("undeclared", dict(marks=None)), ("no_tokens", dict(vocab=plain_vocab)),
+                          ("no_words", dict(marks=dict(fakes.MARKS, words=[]))), ("long_unlisted", dict(marks=dict(fakes.MARKS, long_words=["ahh"]))),
+                          ("earlier_no_tokens", dict(contract=fakes.GRAPH_CONTRACT_V5_2, vocab=plain_vocab)),
+                          ("other_token", dict(contract=fakes.GRAPH_CONTRACT_V5_2, marks=dict(fakes.MARKS, marker=dict(token="<nonverbal>")))),
+                          ("other_bit", dict(marks=dict(fakes.MARKS, long=dict(token=long, modifier_bit=128))))):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundles[name] = _bundle_files(fakes._bundle(Path(tmp), **options))
+        refused.append(name)
+
+    S = "scylla"
+    text = lambda value, **request: records_from_text(value, voice=S, language=None, **request)   # noqa: E731
+    scenarios = [("a marked word", "marked", text("hello oh wow."), 1.0), ("a long mark", "marked", text("ab ohh, ab."), 2.0),
+                 ("marks are not phones", "marked", text("oh a.", pace=1.0), 1.0), ("four phones with marks", "marked", text("ohh ab.", pace=1.0), 1.0),
+                 ("a pace", "marked", text("hello oh.", pace=1.0), 1.0), ("no pace given", "marked", text("hello oh."), 1.0),
+                 ("several sentences", "marked", text("oh. ab ab. ha ha, ab ab. uh."), 1.0), ("sounded pauses", "sounded", text("oh, ab. ohh ab? ab."), 1.0),
+                 ("without the key", "unmarked", text("hello oh wow. ohh ab."), 1.0), ("an earlier contract with the key", "earlier", text("hello oh wow."), 1.0),
+                 ("another language", "limited", text("hello oh wow."), 1.0)]
+    streams = []
+    for name, variant, records, frames_per_phone in scenarios:
+        engine, bundle = engine_of(variant, frames_per_phone, **variants[variant])
+        runtime = ScyllasBandRuntime(engine, bundle_dir=bundle, backend="onnx")
+        case = dict(name=name, bundle=variant, records=records, frames_per_phone=frames_per_phone, plan=runtime.plan_records(records).to_dict())
+        engine._fake.calls.clear()
+        targets = []
+        for event in runtime.synthesize_stream(records, steps=1, seed=0):
+            if event.type == "audio_chunk":
+                meta = event.metadata
+                targets.append(dict(chunk_id=event.chunk.chunk_id, text=event.chunk.text, samples=int(event.audio.size),
+                                    **{key: meta[key] for key in ("phones", "durations", "latent_frames", "context_before", "context_after")}))
+        calls = _graph_calls(engine)
+        slots = [c for c in engine._fake.calls if not c["name"].startswith("g2p")]
+        for row, call in zip(calls, slots):
+            if "delivery_present" in call:
+                row.update(pace_present=bool(call["delivery_present"][0, 1]), pace=float(call["delivery_values"][0, 1]))
+        case.update(targets=targets, calls=calls)
+        streams.append(case)
+    return dict(events=dict(token_to_id=ids, cases=events), durations=dict(cases=durations), bundles=bundles, refused=refused, phonemize=phonemize,
+                streams=streams, bits={mark: bits[mark], long: bits[long]})
+
+
+def rng_array(rng: random.Random, count: int, low: float, high: float) -> np.ndarray:
+    return np.asarray([rng.uniform(low, high) for _ in range(count)], np.float64)
+
+
 def _graph_calls(engine) -> list[dict]:
     """What the fake graphs were called with, the G2P aside: the component, the style row (style_id or delivery_mode_id),
     whether intensity and pace were set, the identity vector's first value, and for flow calls whether the melody was all
@@ -844,7 +1235,7 @@ def text_data_cases() -> list[tuple[str, str]]:
 
 
 def unicode_cases() -> list[dict]:
-    samples = ["ÀÉÎÕÜ Ñ İstanbul ΣΑΣ Москва ẞ", "é Å Å ẛ̣ q̣̇ 각", "Việt Nam", "Straße ﬁne ŉ ΐ ǆǅ ı ſ µ ᾳ"]
+    samples = ["ÀÉÎÕÜ Ñ İstanbul ΣΑΣ Москва ẞ", "é Å Å ẛ̣ q̣̇ 각", "Việt Nam", "Straße ﬁne ŉ ΐ ǆǅ ı ſ µ ᾳ", "\U0001e4ec\U0001e4ed\U0001e4ee\U0001e4ef"]
     return [dict(text=text, lower=text.lower(), upper=text.upper(), nfc=unicodedata.normalize("NFC", text)) for text in samples]
 
 
@@ -855,7 +1246,8 @@ def main() -> None:
                     context=dict(cases=context_cases(rng)), delivery=dict(cases=delivery_cases()), text=text_cases(),
                     normalizer=dict(cases=normalizer_cases()), unicode=dict(cases=unicode_cases()),
                     targets=dict(choose=choose_cases(rng), streams=stream_cases()), singing=singing_cases(), records=records_cases(),
-                    v5=v5_cases(random.Random(20261123)))
+                    v5=v5_cases(random.Random(20261123)), v5_2=v5_2_cases(random.Random(20261128)),
+                    v5_3=v5_3_cases(random.Random(20261130)))
     for name, data in fixtures.items():
         (OUT / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=None, separators=(",", ":")) + "\n", encoding="utf-8")
         print(f"{OUT / name}.json")

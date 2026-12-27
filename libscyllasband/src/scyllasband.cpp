@@ -90,6 +90,19 @@ ChunkNoiseFn test_noise(ScyllasBandRuntime* runtime) {
     };
 }
 
+// A rule's setting on the runtime (unset: the bundle's default).
+std::optional<bool> rule_setting(const std::atomic<int32_t>& setting) {
+    const int32_t value = setting.load();
+    return value < 0 ? std::nullopt : std::optional<bool>(value != 0);
+}
+
+// The runtime's creak-rule and edge-silence settings, for a speech request that starts now.
+void apply_rule_settings(const ScyllasBandRuntime* runtime, SynthesisOptions& options) {
+    options.creak_rule = rule_setting(runtime->creak_rule);
+    options.edge_silence = rule_setting(runtime->edge_silence);
+    options.viseme_profiles = runtime->viseme_profiles.load();
+}
+
 Json annotate(Engine& engine, Json metadata, const SynthesisOptions& options, const std::string& language, const Json& delivery, int steps,
               const std::string& sampler) {
     metadata.set("backend", Json(engine.backend_name()));
@@ -165,6 +178,23 @@ ScyllasBandStatus scyllasband_runtime_create(const ScyllasBandRuntimeOptions* op
         info.set("delivery", engine.delivery_info());
         info.set("graph_contract", Json(engine.graph_contract()));
         info.set("speech_styles", Json::array_of(engine.speech_styles()));
+        std::vector<std::string> without_controls;   // speech styles trained with neither intensity nor pace (they refuse both)
+        for (const std::string& style : engine.speech_styles()) {
+            if (!engine.speech_style(style).second) without_controls.push_back(style);
+        }
+        info.set("speech_styles_without_controls", Json::array_of(without_controls));
+        info.set("speech_styles_with_pace", Json::array_of(engine.speech_styles_with_pace()));
+        if (engine.creak_rule()) {
+            Json creak{Json::Object{}};
+            creak.set("default", Json(engine.creak_rule()->on_by_default));
+            info.set("creak_rule", creak);
+        }
+        if (engine.edge_silence_rule()) {
+            Json edge{Json::Object{}};
+            edge.set("default", Json(engine.edge_silence_rule()->on_by_default));
+            edge.set("styles", Json::array_of(std::vector<std::string>(engine.edge_silence_rule()->styles.begin(), engine.edge_silence_rule()->styles.end())));
+            info.set("edge_silence", edge);
+        }
         info.set("singing", singing_info(engine));
         runtime->voices_json = info.dump();
         *out_runtime = runtime.release();
@@ -206,6 +236,7 @@ ScyllasBandStatus scyllasband_synthesize(ScyllasBandRuntime* runtime, const Scyl
         require(runtime != nullptr && out_audio != nullptr, "runtime and out_audio are required");
         *out_audio = ScyllasBandAudio{};
         SynthesisOptions options = options_from(request);
+        apply_rule_settings(runtime, options);
         const uint64_t generation = runtime->engine->cancel_generation();
         std::lock_guard<std::mutex> lock(runtime->mutex);
         Engine& engine = *runtime->engine;
@@ -234,6 +265,7 @@ ScyllasBandStatus scyllasband_synthesize_stream(ScyllasBandRuntime* runtime, con
     return guarded([&] {
         require(runtime != nullptr && callback != nullptr, "runtime and callback are required");
         SynthesisOptions options = options_from(request);
+        apply_rule_settings(runtime, options);
         const uint64_t generation = runtime->engine->cancel_generation();
         std::lock_guard<std::mutex> lock(runtime->mutex);
         Engine& engine = *runtime->engine;
@@ -271,11 +303,21 @@ ScyllasBandStatus scyllasband_synthesize_records_stream(ScyllasBandRuntime* runt
 
 ScyllasBandStatus scyllasband_synthesize_records_style_stream(ScyllasBandRuntime* runtime, const ScyllasBandRecordsRequest* request,
                                                               const char* style, ScyllasBandEventCallback callback, void* user_data) {
+    return scyllasband_synthesize_records_timing_stream(runtime, request, style, 0.0, callback, user_data);
+}
+
+ScyllasBandStatus scyllasband_synthesize_records_timing_stream(
+    ScyllasBandRuntime* runtime, const ScyllasBandRecordsRequest* request,
+    const char* style, double punctuation_pause_ms, ScyllasBandEventCallback callback, void* user_data) {
     return guarded([&] {
         require(runtime != nullptr && callback != nullptr, "runtime and callback are required");
+        require(std::isfinite(punctuation_pause_ms) && punctuation_pause_ms >= 0 && punctuation_pause_ms <= 500,
+                "punctuation_pause_ms must be finite and within 0–500");
         Json records;
         SynthesisOptions options = records_options_from(request, &records);
         options.style = style ? style : "";
+        options.punctuation_pause_ms = punctuation_pause_ms;
+        apply_rule_settings(runtime, options);
         const uint64_t generation = runtime->engine->cancel_generation();
         std::lock_guard<std::mutex> lock(runtime->mutex);
         Engine& engine = *runtime->engine;
@@ -284,6 +326,28 @@ ScyllasBandStatus scyllasband_synthesize_records_style_stream(ScyllasBandRuntime
         synthesize_plan_stream(engine, plan, options, [&](const StreamEvent& event) {
             return forward_event(event, engine.sample_rate(), callback, user_data);
         }, test_noise(runtime));
+    });
+}
+
+ScyllasBandStatus scyllasband_set_creak_rule(ScyllasBandRuntime* runtime, int32_t enabled) {
+    return guarded([&] {
+        require(runtime != nullptr, "runtime is required");
+        runtime->creak_rule.store(enabled < 0 ? -1 : (enabled != 0 ? 1 : 0));
+    });
+}
+
+ScyllasBandStatus scyllasband_set_edge_silence(ScyllasBandRuntime* runtime, int32_t enabled) {
+    return guarded([&] {
+        require(runtime != nullptr, "runtime is required");
+        runtime->edge_silence.store(enabled < 0 ? -1 : (enabled != 0 ? 1 : 0));
+    });
+}
+
+ScyllasBandStatus scyllasband_set_viseme_profiles(ScyllasBandRuntime* runtime, uint32_t profiles) {
+    return guarded([&] {
+        require(runtime != nullptr, "runtime is required");
+        require((profiles & ~7u) == 0, "Unknown viseme profile bits");
+        runtime->viseme_profiles.store(profiles);
     });
 }
 
@@ -383,7 +447,10 @@ int32_t scyllasband_test_synthesize_sentence(ScyllasBandRuntime* runtime, const 
         DeliveryTensors delivery = request.get("melody").is_array()
             ? DeliveryTensors{}
             : engine.delivery_tensors(voice, Delivery::parse(request.get("delivery").is_null() ? nullptr : delivery_spec.c_str()));
-        if (!request.get("controlled").boolean(true)) std::fill(std::begin(delivery.present), std::end(delivery.present), uint8_t{0});
+        if (!request.get("controlled").boolean(true)) {
+            const bool paced = !request.get("delivery").is_null() && Delivery::parse(delivery_spec.c_str()).controls[1].has_value();
+            engine.without_controls(delivery, voice, paced);
+        }
         const double speed = request.get("speed").num(1.0);
         Json out{Json::Object{}};
         std::vector<int> forced;
@@ -406,6 +473,12 @@ int32_t scyllasband_test_synthesize_sentence(ScyllasBandRuntime* runtime, const 
         const SungConditioning sung{request.get("melody").is_array() ? &melody : nullptr, request.get("delivery_mode").integer(0),
                                     request.get("guidance").num(1.0),
                                     request.get("guidance_until").is_number() ? std::optional<double>(request.get("guidance_until").num()) : std::nullopt};
+        std::vector<float> sung_contour;   // [frames * 3] row-major: a sung target's pitch contour beside the score (v5_2)
+        for (const Json& value : request.get("contour").elements()) sung_contour.push_back(static_cast<float>(value.num()));
+        SungConditioning sung_with_contour = sung;
+        if (request.get("contour").is_array()) sung_with_contour.contour = &sung_contour;
+        sung_with_contour.pitch_follow = request.get("pitch_follow").num(1.0);
+        sung_with_contour.pitch_level = request.get("pitch_level").boolean(false);
         std::vector<float> pitch_prefix;   // [2, n] row-major: the contours rendered so far in the chain (v5)
         for (const Json& value : request.get("pitch_prefix").elements()) pitch_prefix.push_back(static_cast<float>(value.num()));
         SentenceRequest sentence_request;
@@ -424,7 +497,8 @@ int32_t scyllasband_test_synthesize_sentence(ScyllasBandRuntime* runtime, const 
             std::copy_n(noise + 2 * T, dim * T, flow);
         };
         sentence_request.durations = forced.empty() ? nullptr : &forced;
-        sentence_request.sung = is_sung || !engine.v5() ? &sung : nullptr;
+        sentence_request.sung = is_sung || !engine.v5() ? &sung_with_contour : nullptr;
+        if (request.get("creak_rule").type() == Json::Type::boolean) sentence_request.creak_rule = request.get("creak_rule").boolean();
         sentence_request.mode = style;
         sentence_request.pitch_prefix = &pitch_prefix;
         sentence_request.pitch_prefix_frames = static_cast<int64_t>(pitch_prefix.size() / 2);
@@ -434,9 +508,20 @@ int32_t scyllasband_test_synthesize_sentence(ScyllasBandRuntime* runtime, const 
         decode.language = language;
         decode.left = &prefix_values;
         decode.left_frames = prefix ? prefix_frames : 0;
-        decode.decoder = request.get("decoder").str("vocos");
+        decode.decoder = request.get("decoder").str();   // empty: the bundle's speech decoder (vocos where it has it)
+        // A decoder that takes pitch: the target's own, and the context's as "prefix_pitch" ([prefix_frames] Hz).
+        std::vector<float> prefix_pitch;
+        for (const Json& value : request.get("prefix_pitch").elements()) prefix_pitch.push_back(static_cast<float>(value.num()));
+        decode.pitch = result.pitch.empty() ? nullptr : &result.pitch;
+        decode.left_pitch = &prefix_pitch;
+        decode.sung = request.get("melody").is_array();
+        decode.chunk_index = static_cast<int>(request.get("chunk_index").integer(0));
+        if (request.get("seed").is_number()) decode.seed = decode.noise_seed = static_cast<uint64_t>(request.get("seed").integer());
         std::vector<float> audio = engine.decode(result.latents, result.frames, decode);
         out = result.metadata;
+        Json::Array pitch;
+        for (float value : result.pitch) pitch.emplace_back(static_cast<double>(value));
+        if (!result.pitch.empty()) out.set("pitch", Json(std::move(pitch)));
         Json::Array contour;
         for (float value : result.contour) contour.emplace_back(static_cast<double>(value));
         out.set("contour", Json(std::move(contour)));
@@ -453,6 +538,14 @@ void scyllasband_test_set_noise(ScyllasBandRuntime* runtime, ScyllasBandTestNois
     std::lock_guard<std::mutex> lock(runtime->mutex);
     runtime->test_noise = noise;
     runtime->test_noise_user = user_data;
+    // A decoder that takes noise asks the same source, with a latent dim of 1 and its sample count as the frames.
+    if (noise == nullptr) {
+        runtime->engine->set_decoder_noise(nullptr);
+    } else {
+        runtime->engine->set_decoder_noise([noise, user_data](int index, uint64_t seed, bool has_seed, int64_t samples, float* out) {
+            noise(index, seed, has_seed ? 1 : 0, 1, samples, out, user_data);
+        });
+    }
 }
 
 }  // extern "C"

@@ -161,6 +161,118 @@ class NativeRuntimeTest(unittest.TestCase):
         again = self.runtime.render_records([dict(text="One line.", voice="scylla")], seed=3, steps=1)
         self.assertTrue((result.audio == again.audio).all())
 
+    def test_opt_in_punctuation_floor_is_per_request_and_preserves_default(self):
+        records = [dict(text="Haha, hello! Wait. Hello?", voice="scylla")]
+        rt = self.runtime
+        baseline = rt.render_records(records, seed=5, steps=1, speed=.85)
+        zero = rt.render_records(records, seed=5, steps=1, speed=.85, punctuation_pause_ms=0)
+        self.assertTrue((baseline.audio == zero.audio).all())
+        self.assertNotIn("punctuation_pause_ms", zero.metadata)
+        raised = rt.render_records(records, seed=5, steps=1, speed=.85, punctuation_pause_ms=500)
+        self.assertEqual(raised.metadata["punctuation_pause_ms"], 500)
+        self.assertEqual(raised.audio.size, raised.metadata["sample_count"])
+        self.assertGreater(raised.audio.size, baseline.audio.size)
+        floors = {"<pause_comma>": 110, "<end_stmt>": 260, "<end_exclaim>": 280, "<end_question>": 300}
+        checked = set()
+        for chunk in raised.metadata["chunks"]:
+            self.assertEqual(chunk["punctuation_pause_ms"], 500)
+            for i, phone in enumerate(chunk["phones"][:-1]):
+                if phone in floors and chunk["phones"][i+1] == "<sil>":
+                    checked.add(phone)
+                    self.assertGreaterEqual(chunk["durations"][i+1] * 512 / 24,
+                                            floors[phone] * 500 / 260 / .85)
+        self.assertTrue({"<pause_comma>", "<end_stmt>"} <= checked)
+        stream = list(rt.synthesize_stream(records, seed=5, steps=1, speed=.85, punctuation_pause_ms=500))
+        import numpy as np
+        self.assertTrue(np.array_equal(raised.audio, np.concatenate([e.audio for e in stream if e.type == "audio_chunk"])))
+        self.assertTrue((baseline.audio == rt.render_records(records, seed=5, steps=1, speed=.85).audio).all())
+        for invalid in (-1, 501, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                rt.render_records(records, seed=5, steps=1, punctuation_pause_ms=invalid)
+
+    def test_sample_alignment_tracks_actual_audio_and_nonframe_pause(self):
+        from scyllasband.alignment_export import export_alignment
+        records = [dict(text="Hello there.", voice="scylla"), dict(text="Good morning.", voice="ink")]
+        result = self.runtime.render_records(records, seed=5, steps=1, pause_ms=37)
+        meta = result.metadata
+        self.assertEqual(meta["sample_count"], result.audio.size)
+        self.assertEqual(len(meta["chunks"]), 2)
+        self.assertEqual(meta["chunks"][1]["pause_samples"], 888)
+        self.assertEqual(meta["chunks"][0]["sample_end"], meta["chunks"][1]["sample_start"])
+        self.assertEqual(meta["chunks"][-1]["sample_end"], result.audio.size)
+        self.assertIn("Hello", export_alignment(meta, result.sample_rate, format="srt", level="word"))
+        self.assertIn("Good", export_alignment(meta, result.sample_rate, format="srt", level="word"))
+        self.assertTrue(export_alignment(meta, result.sample_rate, format="audacity", level="phone"))
+        cursor = 0
+        for event in self.runtime.synthesize_stream(records, seed=5, steps=1, pause_ms=37):
+            if event.type == "audio_chunk":
+                self.assertEqual(event.metadata["sample_start"], cursor)
+                cursor += event.audio.size
+                self.assertEqual(event.metadata["sample_end"], cursor)
+                self.assertEqual(event.metadata["alignment"]["vrm1"][-1][0], cursor)
+            elif event.type == "done":
+                self.assertEqual(event.metadata["sample_count"], cursor)
+        self.assertEqual(cursor, result.audio.size)
+
+    def test_opt_in_pose_tracks_preserve_pcm_and_cover_stream(self):
+        records = [dict(text="Peter bought five things. She knows the red cat.", voice="scylla"),
+                   dict(text="Hello there.", voice="ink")]
+        runtime = self.runtime
+        baseline = runtime.render_records(records, seed=5, steps=1, pause_ms=37)
+        keys = ("ovr", "arkit", "live2d")
+        for mask in range(8):
+            selected = [k for i, k in enumerate(keys) if mask & (1 << i)]
+            runtime.set_viseme_profiles(selected)
+            try:
+                result = runtime.render_records(records, seed=5, steps=1, pause_ms=37)
+                self.assertTrue((result.audio == baseline.audio).all())
+                for ch, old in zip(result.metadata["chunks"], baseline.metadata["chunks"], strict=True):
+                    al = ch["alignment"]
+                    self.assertEqual({k: al[k] for k in old["alignment"]}, old["alignment"])
+                    self.assertEqual(set(al) - set(old["alignment"]), set(selected))
+                    for key in selected:
+                        track = al[key]
+                        self.assertIsNotNone(track)
+                        size = dict(ovr=15, arkit=9, live2d=2)[key]
+                        self.assertEqual(len(track["channels"]), size)
+                        cursor, prev = ch["sample_start"], None
+                        for end, values in track["events"]:
+                            self.assertGreater(end, cursor)
+                            self.assertEqual(len(values), size)
+                            self.assertNotEqual(prev, values)
+                            self.assertTrue(all((-1 if key == "live2d" and i == 1 else 0) <= v <= 1 for i, v in enumerate(values)))
+                            if key == "ovr": self.assertEqual(sum(values), 1)
+                            cursor, prev = end, values
+                        self.assertEqual(cursor, ch["sample_end"])
+                        if ch["pause_samples"]:
+                            self.assertEqual(track["events"][0][1], [1]+[0]*14 if key == "ovr" else [0]*size)
+                        if key == "ovr":
+                            for phone, (a, b) in zip(ch["phones"], al["phones"]):
+                                if b > a and phone in ("p", "b", "m", "f", "v", "θ", "ð"):
+                                    values = next(v for e, v in track["events"] if e > a)
+                                    self.assertEqual(values.index(1), 1 if phone in "pbm" else 2 if phone in "fv" else 3)
+                if mask == 7:
+                    tracks = [e.metadata["alignment"] for e in runtime.synthesize_stream(records, seed=5, steps=1, pause_ms=37) if e.type == "audio_chunk"]
+                    self.assertEqual(tracks, [ch["alignment"] for ch in result.metadata["chunks"]])
+            finally:
+                runtime.set_viseme_profiles([])
+        with self.assertRaises(ValueError): runtime.set_viseme_profiles(["unknown"])
+
+    def test_expression_presets_render_real_pcm_without_silent_overrides(self):
+        import numpy as np
+        from scyllasband.voice_style import STYLE_PRESETS, render_expression
+        records = [dict(text="I kept the letter for years. Somehow the words came back to me.", voice="scylla")]
+        baseline = self.runtime.render_records(records, seed=5, steps=1)
+        neutral = render_expression(self.runtime, records, STYLE_PRESETS["Neutral"], seed=5, steps=1)
+        self.assertTrue(np.array_equal(neutral.audio, baseline.audio))
+        for name in ("Soft", "Assertive", "Lower pitch", "Higher pitch"):
+            result = render_expression(self.runtime, records, STYLE_PRESETS[name], seed=5, steps=1)
+            self.assertFalse(np.array_equal(result.audio, baseline.audio))
+            self.assertTrue(np.isfinite(result.audio).all())
+            self.assertEqual(result.metadata["expression"]["native_delivery"], STYLE_PRESETS[name].delivery())
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            render_expression(self.runtime, [dict(records[0], pitch=1)], STYLE_PRESETS["Soft"], seed=5, steps=1)
+
     def test_closing_a_stream_early_cancels_it(self):
         threads = threading.active_count()
         stream = self.runtime.synthesize_stream([dict(text="One. Two. Three. Four. Five. Six.", voice="scylla")], seed=1, steps=1)

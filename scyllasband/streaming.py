@@ -27,7 +27,7 @@ from typing import Any, Iterator, TextIO
 
 import numpy as np
 
-from .engine import Engine, Sentence
+from .engine import Engine, Sentence, edge_silence
 from .events import SILENCE, mark_sounded_pauses
 from .planner import PlanChunk, SynthesisPlan
 
@@ -62,6 +62,8 @@ class StreamOptions:
     temperature: float = 1.0
     pause_ms: float = 0.0          # extra silence where the voice, language or delivery changes (and no carry-over there)
     style: str = "spoken"          # a speech style of the bundle (Engine.speech_styles; v5: spoken, rap)
+    creak_rule: bool | None = None   # the bundle's creak rule (controls.creak_rule) on or off; None: the bundle's default
+    edge_silence: bool | None = None   # the bundle's edge-silence rule (controls.edge_silence) on or off; None: its default
 
 
 SENTENCE_END = frozenset({"<end_stmt>", "<end_question>", "<end_exclaim>", "<ellipsis>"})
@@ -71,6 +73,66 @@ FIRST_WINDOW_PHONES = 48   # the first target looks only this far ahead at first
 SENTENCE_STOPS = ("sentence", "paragraph", "end")
 FILL_SHARE = 0.5           # a later target prefers a sentence end in the upper half of the trained range
 UNCOUNTED_PHONES = frozenset({"ˈ", "ˌ", "ː", "̃"})   # not phones for Engine.min_target_phones
+JOIN_HOLD_MS = 40.0        # JoinBlend: the end of each target held back for the next decode's render of it
+JOIN_FADE_MS = 20.0        # JoinBlend: the crossfade into that render, and the fade at the end of a passage
+
+
+class JoinBlend:
+    """Joins the targets of a passage for a decoder that takes pitch and noise. Such a decoder renders the last ~20 ms of
+    every decode with a burst of noise, while the same samples decoded with frames after them are clean, and the next
+    target's decode renders them anyway, as the end of its left context. So the last ``hold`` samples of each target are
+    held back, and when the next target is decoded its render of them takes over: the held samples cross into it (equal
+    power) over the first ``fade`` samples and the render plays for the rest, so the last hold - fade samples of a decode
+    are never played. At the end of a passage, or where the next decode renders less of them than was held (less left
+    context), the held samples fade out over ``fade`` samples (raised cosine) instead."""
+
+    def __init__(self, hold: int, fade: int):
+        self.hold, self.fade = int(hold), int(fade)
+        self.held = np.zeros(0, np.float32)
+
+    @classmethod
+    def for_engine(cls, engine: Engine) -> "JoinBlend | None":
+        """The blend for a stream of ``engine``'s speech decoder; None where that decoder takes no pitch."""
+        if not engine.decoder_takes_pitch(engine.default_decoder):
+            return None
+        rate = int(engine.manifest["audio"]["sample_rate"])
+        return cls(round(rate * JOIN_HOLD_MS / 1000), round(rate * JOIN_FADE_MS / 1000))
+
+    @property
+    def lead(self) -> int:
+        """Samples of the previous target the next decode renders before its target (Engine.decode_with_lead)."""
+        return int(self.held.size)
+
+    def push(self, lead: np.ndarray, audio: np.ndarray) -> tuple[np.ndarray, int]:
+        """(the samples to play, how many of them end the previous target) for a target's ``audio`` decoded with ``lead``,
+        its decode's render of the held samples."""
+        carried, out = int(self.held.size), []
+        if carried:
+            out.append(self._cross(np.asarray(lead, np.float32)) if lead.size >= carried else self._fade_out(self.held))
+        keep = min(self.hold, audio.size)
+        out.append(np.asarray(audio[:audio.size - keep], np.float32))
+        self.held = np.array(audio[audio.size - keep:], np.float32)
+        return np.concatenate(out), carried
+
+    def finish(self) -> np.ndarray:
+        """The held samples, faded out: the passage ends."""
+        held, self.held = self.held, np.zeros(0, np.float32)
+        return self._fade_out(held)
+
+    def _cross(self, lead: np.ndarray) -> np.ndarray:
+        count = self.held.size
+        out = np.array(lead[lead.size - count:], np.float32)
+        span = min(self.fade, count)
+        angle = np.linspace(0.0, np.pi / 2, span)
+        out[:span] = (self.held[:span] * np.cos(angle) + out[:span] * np.sin(angle)).astype(np.float32)
+        return out
+
+    def _fade_out(self, held: np.ndarray) -> np.ndarray:
+        out = np.array(held, np.float32)
+        span = min(self.fade, out.size)
+        if span:
+            out[out.size - span:] *= (0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, span))).astype(np.float32)
+        return out
 
 
 def synthesize_plan_stream(engine: Engine, plan: SynthesisPlan, options: StreamOptions | None = None, *,
@@ -89,13 +151,19 @@ def synthesize_plan_stream(engine: Engine, plan: SynthesisPlan, options: StreamO
             streams[index].previous, streams[index - 1].following = streams[index - 1], streams[index]
     tail: np.ndarray | None = None
     contour_tail: np.ndarray | None = None   # v5: the pitch contour rendered so far in this passage, for the predictor's prefix
+    pitch_tail: np.ndarray | None = None     # the pitch of the frames in ``tail``, for a decoder that takes pitch
     mode = engine.speech_style(options.style)[0]   # the style's row, for the duration, pitch and flow graphs
+    blend = JoinBlend.for_engine(engine)
+    # The edge-silence rule: the request's opening silence is faded on its first target, its closing silence on its last.
+    edges = (engine.edge_silence is not None and str(options.style or "spoken") in engine.edge_styles
+             and (engine.edge_default if options.edge_silence is None else options.edge_silence))
     for chain, stream in zip(chains, streams):
         values, present, row, resolved = style_delivery(engine, options.style, chain[0])
-        delivery = (values, present, resolved.get("pitch", 0.0))
+        delivery = (values, present, resolved.get("pitch", 0.0), engine.style_pace(present, resolved.get("pace")))
         if stream.previous is None:   # a new voice or language, or a requested pause: nothing carries over
             tail = None
             contour_tail = None
+            pitch_tail = None
         start = 0
         while True:
             end, sentence, durations = _next_target(engine, stream, start, spoken == 0, delivery, options.speed, row, mode)
@@ -103,24 +171,45 @@ def synthesize_plan_stream(engine: Engine, plan: SynthesisPlan, options: StreamO
             seed = None if options.seed is None else int(options.seed) + chunk.index
             yield StreamingEvent(type="chunk_started", chunk=chunk)
             _progress(progress, f"[scyllasband] {chunk.chunk_id} {chunk.voice}/{chunk.language}: {chunk.text[:80]}")
+            rng = np.random.default_rng(seed)   # the target's noise: the pitch predictor's, the flow's, then the decoder's
             result = engine.synthesize_sentence(sentence, voice=chunk.voice, language=chunk.language, delivery=delivery,
                                                 prefix=tail, steps=options.steps, sampler=options.sampler, speed=options.speed,
-                                                noise_scale=options.temperature, rng=np.random.default_rng(seed), durations=durations,
-                                                voice_row=row, pitch_prefix=contour_tail, delivery_mode=mode)
+                                                noise_scale=options.temperature, rng=rng, durations=durations,
+                                                voice_row=row, pitch_prefix=contour_tail, delivery_mode=mode,
+                                                creak_rule=options.creak_rule)
             if result.contour is not None and engine.pitch_prefix_frames:
                 joined_contour = result.contour if contour_tail is None else np.concatenate([contour_tail, result.contour], -1)
                 contour_tail = joined_contour[:, -engine.pitch_prefix_frames:]
-            audio = engine.decode(result.latents, voice=chunk.voice, language=chunk.language, left=tail)
+            rendered, audio = engine.decode_with_lead(result.latents, voice=chunk.voice, language=chunk.language, left=tail,
+                                                  pitch=result.pitch, left_pitch=pitch_tail, rng=rng,
+                                                  lead=blend.lead if blend is not None and tail is not None else 0)
+            edged = None
+            if edges and (spoken == 0 or (stream is streams[-1] and stream.at_end(end))):
+                audio, lead, closing = edge_silence(audio, result.metadata["phones"], result.durations, lead=spoken == 0,
+                                                    tail=stream is streams[-1] and stream.at_end(end), ramp=engine.edge_ramp,
+                                                    hop=engine.decoder_rule(engine.default_decoder)[0])
+                edged = dict(lead_samples=lead, tail_samples=closing)
             if previous_chain is not None and previous_chain != chunk.chain_id and options.pause_ms > 0:
                 audio = np.concatenate([np.zeros(int(sample_rate * options.pause_ms / 1000), np.float32), audio])
+            joined_at = None
+            if blend is not None:   # the end of the previous target first, then this one's audio without its own end
+                audio, carried = blend.push(rendered, audio)
+                if stream.at_end(end) and stream.following is None:   # the passage ends: nothing is decoded after it
+                    audio = np.concatenate([audio, blend.finish()])
+                joined_at = dict(lead_samples=carried, held_samples=blend.lead)
             joined = result.latents if tail is None else np.concatenate([tail, result.latents], -1)
             tail = joined[:, -max(engine.prefix_frames, engine.decode_context):]
+            if result.pitch is not None:
+                joined_pitch = result.pitch if pitch_tail is None else np.concatenate([pitch_tail, result.pitch])
+                pitch_tail = joined_pitch[-max(engine.prefix_frames, engine.decode_context):]
             previous_chain = chunk.chain_id
             spoken += 1
             if first_audio_ms is None:
                 first_audio_ms = (time.perf_counter() - started) * 1000
             yield StreamingEvent(type="audio_chunk", chunk=chunk, audio=audio, sample_rate=sample_rate,
-                                 metadata=dict(result.metadata, seed=seed, first_audio_ms=round(first_audio_ms, 1), delivery=resolved))
+                                 metadata=dict(result.metadata, seed=seed, first_audio_ms=round(first_audio_ms, 1), delivery=resolved,
+                                               **({} if edged is None else dict(edge_silence=edged)),
+                                               **({} if joined_at is None else dict(join=joined_at))))
             if stream.at_end(end):
                 break
             start = end
@@ -131,15 +220,22 @@ def synthesize_plan_stream(engine: Engine, plan: SynthesisPlan, options: StreamO
 
 def style_delivery(engine: Engine, style: str | None, chunk: PlanChunk) -> tuple[np.ndarray, np.ndarray, int, dict[str, Any]]:
     """``Engine.delivery_inputs`` for a chunk spoken in ``style``. A style trained without intensity and pace (rap) gets
-    neither, and a request that sets one is refused; its pitch shift stays."""
+    neither, and a request that sets one is refused; its pitch shift stays. Where the bundle takes the pace of such a
+    style as a scale of its durations (``controls.delivery.duration_pace_default`` whose scale has ``uncontrolled_styles``), a
+    requested pace is accepted and stays in the resolved delivery; the graphs' slots are the same as without it."""
     values, present, row, resolved = engine.delivery_inputs(chunk.voice, chunk.delivery)
     if engine.speech_style(style)[1]:
         return values, present, row, resolved
     given = [name for name in ("intensity", "pace") if (chunk.delivery or {}).get(name) is not None]
+    paced = "pace" in given and engine.duration_pace_uncontrolled
+    if paced:
+        given.remove("pace")
+        values = values.copy()
+        values[0, 1] = engine.delivery_inputs(chunk.voice, None)[0][0, 1]
     if given:
         raise ValueError(f"Style {style!r} was trained without intensity and pace; leave {' and '.join(given)} unset "
                          "(a pitch shift is fine)")
-    return values, np.zeros_like(present), row, dict(resolved, intensity=None, pace=None)
+    return values, np.zeros_like(present), row, dict(resolved, intensity=None, pace=resolved["pace"] if paced else None)
 
 
 def _same_speaker(a: PlanChunk, b: PlanChunk) -> bool:

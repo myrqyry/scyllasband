@@ -1,6 +1,6 @@
 /*
- * Scylla's Band native runtime: text-to-speech for scyllasband_measured_controls_v3 and _v4 bundles, and singing from a
- * melody score on v4 bundles (scyllasband_sing, scyllasband_sing_stream).
+ * Scylla's Band native runtime: text-to-speech for scyllasband_measured_controls_v3, _v4 and _v5 bundles (_v5, _v5_1,
+ * _v5_2 and _v5_3), and singing from a melody score on the bundles that sing (scyllasband_sing, scyllasband_sing_stream).
  *
  * One graph backend is linked into each build: ONNX Runtime (bundle flavor "onnx"), LiteRT ("litert"), or on Apple
  * platforms Core ML and Core AI ("coreml", iOS 18 / macOS 15; "coreai", iOS 27 / macOS 27). scyllasband_backend() names it.
@@ -29,8 +29,11 @@ extern "C" {
 #endif
 
 /* 3.1.0 adds records and singing; every 3.0.0 type and function is unchanged. 3.2.0 adds speech styles
-   (scyllasband_synthesize_records_style_stream) and scyllasband_score_parse_for; every 3.1.0 type and function is unchanged. */
-#define SCYLLASBAND_ABI_VERSION "3.2.0"
+   (scyllasband_synthesize_records_style_stream) and scyllasband_score_parse_for; every 3.1.0 type and function is unchanged.
+   3.3.0 adds scyllasband_set_creak_rule and scyllasband_set_edge_silence; every 3.2.0 type and function is unchanged.
+   3.4.0 adds pitch_follow and pitch_level at the end of ScyllasBandSingRequest; a request of the 3.1.0 size is still taken
+   (its struct_size tells the two apart), and every other 3.3.0 type and function is unchanged. */
+#define SCYLLASBAND_ABI_VERSION "3.4.0"
 
 typedef struct ScyllasBandRuntime ScyllasBandRuntime;
 
@@ -91,7 +94,9 @@ typedef struct {
 typedef enum {
     SCYLLASBAND_EVENT_PLAN = 1,           /* metadata_json: the sentence plan */
     SCYLLASBAND_EVENT_CHUNK_STARTED = 2,  /* metadata_json: the target about to be spoken (whole plan sentences or part of one) */
-    SCYLLASBAND_EVENT_AUDIO = 3,          /* samples of one target; they join the previous audio directly */
+    SCYLLASBAND_EVENT_AUDIO = 3,          /* samples of one target; they join the previous audio directly. With a decoder that
+                                             takes pitch and noise an event starts with the previous target's last samples and
+                                             holds back its own (metadata_json "join": {"lead_samples", "held_samples"}) */
     SCYLLASBAND_EVENT_DONE = 4            /* metadata_json: timing summary */
 } ScyllasBandEventType;
 
@@ -122,7 +127,15 @@ SCYLLASBAND_API void scyllasband_runtime_destroy(ScyllasBandRuntime* runtime);
 /* {"backend", "accelerator", "sample_rate", "release_id", "default_voice", "voices": [{"id", "languages", "default_language"}],
    "delivery": {"ranges": {control: [low, high]}, "defaults": {voice: {control: value}}, "units": {control: unit}},
    "graph_contract", "speech_styles": [style] (what scyllasband_synthesize_records_style_stream may speak in; "spoken" on
-   every bundle), "singing": {"supported", "styles", "decoders", "default_decoder", "sampler", "steps", "guidance",
+   every bundle), "speech_styles_without_controls": [style] (the speech styles trained with neither intensity nor pace: a
+   record in one of them that sets either is refused, but for a pace on a bundle that takes it as a scale of the style's
+   durations, the scale of controls.delivery.duration_pace_default with uncontrolled_styles; a pitch shift is fine),
+   "speech_styles_with_pace": [style] (the speech styles a record may give a pace in: every style trained with intensity and
+   pace, and those of speech_styles_without_controls on a bundle that scales their durations by it), "creak_rule": {"default": true or false} (only on a bundle that declares a creak rule; see
+   scyllasband_set_creak_rule), "edge_silence": {"default": true or false, "styles": [style]} (only on a bundle that declares
+   an edge-silence rule; see scyllasband_set_edge_silence), "singing": {"supported", "styles", "style_modes": {style: mode} (the mode each
+   score style sings in; styles that share a mode are names of one style), "decoders", "default_decoder", "sampler", "steps", "guidance",
+   "pitch_settings" (true where pitch_follow and pitch_level of a sing request act: the bundle samples the pitch contour from the score),
    "voice_midi_center": {voice: MIDI pitch}, "register_band": [below, above] (semitones around the centre the register aims
    for), "max_phrase_seconds", and "guidance_steps" and "register_floor" where the bundle states them}} ("singing" has
    supported = false on spoken-only bundles). Owned by the runtime. */
@@ -187,6 +200,36 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records_style_stream(Sc
                                                                               const char* style, ScyllasBandEventCallback callback,
                                                                               void* user_data);
 
+/* Optional extension: punctuation_pause_ms is a 0..500 ms statement duration floor at speed 1.
+   Zero preserves existing timing. Floors apply before pitch and flow inference. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records_timing_stream(
+    ScyllasBandRuntime* runtime, const ScyllasBandRecordsRequest* request,
+    const char* style, double punctuation_pause_ms, ScyllasBandEventCallback callback, void* user_data);
+
+/* ABI 3.3.0. A bundle may declare a creak rule (manifest controls.creak_rule; scyllasband_voices_json "creak_rule"): before a
+   spoken target is rendered, the unvoiced stretches its pitch contour puts inside vowels are shortened, which steadies how
+   much creak the voice has from take to take. `enabled`: 1 applies the rule, 0 turns it off, a negative value goes back to
+   the bundle's default (the state of a new runtime). The setting belongs to the runtime and is read by each speech request
+   as it starts. A bundle without the rule ignores it; singing never uses it. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_set_creak_rule(ScyllasBandRuntime* runtime, int32_t enabled);
+
+/* ABI 3.3.0. A bundle may declare an edge-silence rule (manifest controls.edge_silence; scyllasband_voices_json
+   "edge_silence"): in the styles it names, the audio before the first sounding phone of a request and after its last one is
+   faded to silence (a stream applies it to its first and its last target; never between targets). `enabled`: 1 applies the
+   rule, 0 turns it off, a negative value goes back to the bundle's default. The setting belongs to the runtime and is read by
+   each speech request as it starts. A bundle without the rule ignores it; singing never uses it. */
+SCYLLASBAND_API ScyllasBandStatus scyllasband_set_edge_silence(ScyllasBandRuntime* runtime, int32_t enabled);
+
+/* Local extension (feature-detect this symbol). Select optional sample-indexed
+   mouth tracks for subsequent speech requests on this runtime. 0 disables all;
+   combinations of the three named bits are accepted. Unknown bits are refused. */
+typedef enum {
+    SCYLLASBAND_VISEME_OVR = 1,
+    SCYLLASBAND_VISEME_ARKIT = 2,
+    SCYLLASBAND_VISEME_LIVE2D = 4
+} ScyllasBandVisemeProfile;
+SCYLLASBAND_API ScyllasBandStatus scyllasband_set_viseme_profiles(ScyllasBandRuntime* runtime, uint32_t profiles);
+
 /* --- singing (ABI 3.1.0; bundles whose voices_json "singing.supported" is true) ------------------------------------------
 
    A score is JSON: {"text", "bpm", "style", "notes": [[label, note, beats], ...]}; style one of voices_json "singing.styles"
@@ -195,7 +238,8 @@ SCYLLASBAND_API ScyllasBandStatus scyllasband_synthesize_records_style_stream(Sc
    numbered ("baby~1", "baby~2", or its syllables "ba~1", "by~2"). The song is sung phrase by phrase (phrases split at rests of
    0.25 s or more), moved by octaves into the voice's sung range (and above the bundle's register floor, where it has one). */
 typedef struct {
-    uint32_t struct_size;      /* sizeof(ScyllasBandSingRequest): set by scyllasband_sing_request_init, checked by every call */
+    uint32_t struct_size;      /* sizeof(ScyllasBandSingRequest): set by scyllasband_sing_request_init, checked by every call
+                                  (the size of the 3.1.0 request, which ends at `decoder`, is taken too) */
     const char* score_json;
     const char* voice_id;
     const char* language;      /* NULL or "": the voice's default language */
@@ -208,12 +252,31 @@ typedef struct {
     float guidance;            /* classifier-free guidance on the melody and mode when has_guidance is set; 1 turns it off */
     int32_t has_guidance;      /* 0: the bundle's setting (1, off, for v4-20261106) */
     /* NULL or "": the bundle's singing decoder ("bigvgan" where this backend has it, else "vocos"); "bigvgan"; or "vocos", the
-       speech decoder: much faster ("turbo"), with some harmonic artefacts on sustained notes in some voices. */
+       speech decoder: much faster ("turbo"), with some harmonic artefacts on sustained notes in some voices. Any other
+       name must be one of voices_json "singing.decoders". */
     const char* decoder;
+    /* ABI 3.4.0. The two pitch settings act where the bundle samples a phrase's pitch contour from the score (voices_json
+       "singing.pitch_settings" is true); any other bundle ignores them. The contour is the written notes plus a sampled
+       offset per frame: the drift, glides between notes and vibrato of a take. The flow and the decoder both follow it.
+       pitch_follow, 0 to 1 (default 1): the share of the offset that is kept, after pitch_level. 1 keeps it all; 0 sings the
+       written notes with the sampled voicing. Below 1 each change of note is also spread over about 70 ms as a raised
+       cosine, weighted 1 - pitch_follow, so the notes do not step. */
+    float pitch_follow;
+    /* Nonzero: each phrase's median offset (read inside the notes, at least 4 frames from their edges; phrases with fewer
+       than 10 frames to read are left as they are) is subtracted from the whole phrase before pitch_follow, so the phrase
+       sits on the written pitch and glides and vibrato keep their shape. Useful when several voices sing the same passage.
+       0 (default): the offset as sampled. */
+    int32_t pitch_level;
 } ScyllasBandSingRequest;
 
-/* Fills the defaults and struct_size: no transpose, register on, the bundle's steps, sampler, guidance and decoder, no seed. */
+/* Fills the ABI 3.1.0–3.3.0 prefix (up to `decoder`) with defaults and its struct_size: no transpose, register on,
+   the bundle's steps, sampler, guidance and decoder, and no seed. Preserves the 3.1.0 allocation boundary so callers
+   compiled against ABI 3.1.0–3.3.0 do not overflow. Use scyllasband_sing_request_init_sized for the full 3.4.0 struct. */
 SCYLLASBAND_API void scyllasband_sing_request_init(ScyllasBandSingRequest* request);
+
+/* Size-aware initializer for ScyllasBandSingRequest. Pass sizeof(ScyllasBandSingRequest) to zero and initialize all
+   fields (including pitch_follow 1 and pitch_level 0 for ABI 3.4.0), or the ABI 3.1.0 size to initialize only its prefix. */
+SCYLLASBAND_API void scyllasband_sing_request_init_sized(ScyllasBandSingRequest* request, uint32_t struct_size);
 
 /* Checks a score without a runtime (the v4 styles: pop, sung, ballad, rap; for a bundle's own, scyllasband_score_parse_for) and
    returns it normalized after transposing it by `transpose` semitones: {"text", "bpm",

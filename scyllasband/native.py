@@ -15,7 +15,8 @@ CUDA) stay on the Python engine unless the native engine is asked for.
 A library is found at SCYLLASBAND_NATIVE_LIB, else in scyllasband/_native/<backend>/ (``python -m scyllasband
 build-native``), else in a checkout's libscyllasband/build/<backend>/. It must be ABI 3.1 or later and built for the
 bundle's backend (litert, apple or onnx); a v5 bundle's speech styles (rap) and its own score styles in ``score_parse`` need
-ABI 3.2.
+ABI 3.2, turning a bundle's creak rule or edge-silence rule on or off (``creak_rule``, ``edge_silence``) needs ABI 3.3, and
+the pitch settings of a sung request (``pitch_follow``, ``pitch_level``) need ABI 3.4.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence, TextIO
 
 import numpy as np
 
-from .contract import GRAPH_CONTRACTS_V5
+from .contract import GRAPH_CONTRACTS_V5_FAMILY
 from .planner import PlanChunk, SynthesisPlan, records_from_text
 from .runtime import SUPPORTED_SAMPLERS, ScyllasBandRuntime, SynthesisRequest, SynthesisResult, VoiceSpec, _bundle_backend
 from .streaming import StreamingEvent
@@ -97,10 +98,16 @@ class RecordsRequest(c.Structure):
                 ("seed", c.c_uint64), ("has_seed", c.c_int32), ("temperature", c.c_float), ("normalize_text", c.c_int32), ("pause_ms", c.c_float)]
 
 
-class SingRequest(c.Structure):
+class SingRequestV31(c.Structure):
+    """The sing request of ABI 3.1 to 3.3: the leading fields of :class:`SingRequest`."""
     _fields_ = [("struct_size", c.c_uint32), ("score_json", c.c_char_p), ("voice_id", c.c_char_p), ("language", c.c_char_p),
                 ("transpose", c.c_int32), ("use_register", c.c_int32), ("steps", c.c_int32), ("sampler", c.c_int), ("seed", c.c_uint64),
                 ("has_seed", c.c_int32), ("guidance", c.c_float), ("has_guidance", c.c_int32), ("decoder", c.c_char_p)]
+
+
+class SingRequest(c.Structure):
+    """ABI 3.4. A library of ABI 3.1 to 3.3 fills and reads the leading fields only (its struct_size says so)."""
+    _fields_ = [*SingRequestV31._fields_, ("pitch_follow", c.c_float), ("pitch_level", c.c_int32)]
 
 
 class Audio(c.Structure):
@@ -189,11 +196,28 @@ class NativeLibrary:
         if self.has_styles:
             self._declare("scyllasband_synthesize_records_style_stream", c.c_int, [c.c_void_p, c.c_void_p, c.c_char_p, EventCallback, c.c_void_p])
             self._declare("scyllasband_score_parse_for", c.c_int, [c.c_void_p, c.c_char_p, c.c_int32, c.POINTER(c.c_void_p)])
+        # ABI 3.3: the switch for a bundle's creak rule.
+        self.has_creak_switch = minor >= 3
+        if self.has_creak_switch:
+            self._declare("scyllasband_set_creak_rule", c.c_int, [c.c_void_p, c.c_int32])
+            self._declare("scyllasband_set_edge_silence", c.c_int, [c.c_void_p, c.c_int32])
         # Test entry points (src/scyllasband_test_api.h), used by the parity harness; not part of the public ABI.
         self.has_test_api = hasattr(lib, "scyllasband_test_set_noise")
         if self.has_test_api:
             self._declare("scyllasband_test_set_noise", None, [c.c_void_p, TestNoise, c.c_void_p])
             self._declare("scyllasband_test_free", None, [c.c_void_p])
+        # ABI 3.4: the pitch settings at the end of the sing request.
+        self.has_pitch_settings = minor >= 4
+        self.has_sing_request_init_sized = hasattr(lib, "scyllasband_sing_request_init_sized")
+        if self.has_sing_request_init_sized:
+            self._declare("scyllasband_sing_request_init_sized", None, [c.c_void_p, c.c_uint32])
+        self.has_viseme_profiles = hasattr(lib, "scyllasband_set_viseme_profiles")
+        if self.has_viseme_profiles:
+            self._declare("scyllasband_set_viseme_profiles", c.c_int, [c.c_void_p, c.c_uint32])
+        self.has_punctuation_timing = hasattr(lib, "scyllasband_synthesize_records_timing_stream")
+        if self.has_punctuation_timing:
+            self._declare("scyllasband_synthesize_records_timing_stream", c.c_int,
+                          [c.c_void_p, c.c_void_p, c.c_char_p, c.c_double, EventCallback, c.c_void_p])
         self.check_layouts()
 
     def _declare(self, name: str, restype, argtypes) -> None:
@@ -205,12 +229,29 @@ class NativeLibrary:
 
     def check_layouts(self) -> None:
         """The request structures declared here must have the library's sizes (each init fills struct_size)."""
-        for structure, init in ((RecordsRequest, self.lib.scyllasband_records_request_init), (SingRequest, self.lib.scyllasband_sing_request_init)):
-            value = structure()
-            init(c.byref(value))
-            if value.struct_size != c.sizeof(structure):
-                raise NativeUnavailable(f"{self.path}: {structure.__name__} is {value.struct_size} bytes in the library, "
-                                        f"{c.sizeof(structure)} in scyllasband.native")
+        records = RecordsRequest()
+        self.lib.scyllasband_records_request_init(c.byref(records))
+        if records.struct_size != c.sizeof(RecordsRequest):
+            raise NativeUnavailable(f"{self.path}: RecordsRequest is {records.struct_size} bytes in the library, "
+                                    f"{c.sizeof(RecordsRequest)} in scyllasband.native")
+        if self.has_pitch_settings and self.has_sing_request_init_sized:
+            value = SingRequest()
+            self.lib.scyllasband_sing_request_init_sized(c.byref(value), c.sizeof(SingRequest))
+            if value.struct_size != c.sizeof(SingRequest):
+                raise NativeUnavailable(f"{self.path}: SingRequest is {value.struct_size} bytes in the library, "
+                                        f"{c.sizeof(SingRequest)} in scyllasband.native")
+            legacy = SingRequestV31()
+            self.lib.scyllasband_sing_request_init(c.byref(legacy))
+            if legacy.struct_size != c.sizeof(SingRequestV31):
+                raise NativeUnavailable(f"{self.path}: SingRequestV31 is {legacy.struct_size} bytes in the library, "
+                                        f"{c.sizeof(SingRequestV31)} in scyllasband.native")
+        else:
+            sing_layout = SingRequest if self.has_pitch_settings else SingRequestV31
+            value = SingRequest()
+            self.lib.scyllasband_sing_request_init(c.byref(value))
+            if value.struct_size != c.sizeof(sing_layout):
+                raise NativeUnavailable(f"{self.path}: {sing_layout.__name__} is {value.struct_size} bytes in the library, "
+                                        f"{c.sizeof(sing_layout)} in scyllasband.native")
 
     def last_error(self) -> str:
         return (self.lib.scyllasband_last_error() or b"").decode("utf-8", "replace")
@@ -406,6 +447,18 @@ class NativeRuntime:
         os.environ["SCYLLASBAND_COMPUTE_UNITS"] = value
         return ACCELERATORS["auto"]
 
+    def set_viseme_profiles(self, profiles: Sequence[str]) -> None:
+        """Select optional mouth tracks for subsequent requests; [] disables them."""
+        bits = {"ovr": 1, "arkit": 2, "live2d": 4}
+        if isinstance(profiles, str) or any(name not in bits for name in profiles):
+            raise ValueError("Viseme profiles must be a sequence of ovr, arkit, live2d")
+        if not self.library.has_viseme_profiles:
+            if profiles:
+                raise NativeUnavailable("This native library lacks the local viseme profile extension")
+            return
+        mask = sum(bits[name] for name in set(profiles))
+        self.library.check(self.library.lib.scyllasband_set_viseme_profiles(self.handle, mask), "set_viseme_profiles")
+
     # --- lifecycle ---------------------------------------------------------------------------------------------------
     def close(self) -> None:
         handle, self.handle = getattr(self, "handle", None), None
@@ -568,16 +621,35 @@ class NativeRuntime:
         return _text(name, "style")
 
     def synthesize_stream(self, records: Sequence[Mapping[str, Any]], *, normalize: bool = True, progress: TextIO | None = None,
-                          style: str | None = None, **options: Any) -> Iterator[StreamingEvent]:
+                          style: str | None = None, creak_rule: bool | None = None, edge_silence: bool | None = None,
+                          punctuation_pause_ms: float = 0.0, **options: Any) -> Iterator[StreamingEvent]:
         """The records spoken target by target, as StreamingEvents (plan, chunk_started, audio_chunk, done). ``style``: a
-        speech style of the bundle (:meth:`speech_styles`); the library refuses one the bundle cannot speak."""
+        speech style of the bundle (:meth:`speech_styles`); the library refuses one the bundle cannot speak. ``creak_rule``:
+        and ``edge_silence``: the bundle's creak rule and edge-silence rule on or off for this request (None: the bundle's
+        default); a bundle without the rule ignores it."""
+        import math
+        punctuation_pause_ms = float(punctuation_pause_ms)
+        if not math.isfinite(punctuation_pause_ms) or not 0 <= punctuation_pause_ms <= 500:
+            raise ValueError("punctuation_pause_ms must be finite and within 0–500")
+        if punctuation_pause_ms and not self.library.has_punctuation_timing:
+            raise ValueError("Native library does not support punctuation timing; rebuild it")
         spoken_in = self._style(style)
+        if (creak_rule is not None or edge_silence is not None) and not self.library.has_creak_switch:
+            raise ValueError(f"{self.library.path} is ABI {self.library.version}, which has no switch for these rules; it needs "
+                             "ABI 3.3 or later (python -m scyllasband build-native) or --engine python")
         request = self._records_request(records, normalize=normalize, **options)
         lib = self.library.lib
-        if spoken_in is None:
-            start = lambda callback: lib.scyllasband_synthesize_records_stream(self.handle, c.byref(request), callback, None)   # noqa: E731
-        else:
-            start = lambda callback: lib.scyllasband_synthesize_records_style_stream(self.handle, c.byref(request), spoken_in, callback, None)   # noqa: E731
+
+        def start(callback) -> int:
+            if self.library.has_creak_switch:   # the runtime keeps the setting: every request states its own
+                lib.scyllasband_set_creak_rule(self.handle, -1 if creak_rule is None else int(bool(creak_rule)))
+                lib.scyllasband_set_edge_silence(self.handle, -1 if edge_silence is None else int(bool(edge_silence)))
+            if punctuation_pause_ms:
+                return lib.scyllasband_synthesize_records_timing_stream(
+                    self.handle, c.byref(request), spoken_in, punctuation_pause_ms, callback, None)
+            if spoken_in is None:
+                return lib.scyllasband_synthesize_records_stream(self.handle, c.byref(request), callback, None)
+            return lib.scyllasband_synthesize_records_style_stream(self.handle, c.byref(request), spoken_in, callback, None)
         return self._speech_events(self._events(start, "synthesize"), request, progress)
 
     def _speech_events(self, events: Iterator[NativeEvent], request: RecordsRequest, progress: TextIO | None) -> Iterator[StreamingEvent]:
@@ -616,7 +688,7 @@ class NativeRuntime:
             stream.close()
         audio = np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
         metadata = dict(summary, chunks=chunks, backend=self.backend, engine="native", noise=NOISE["native"])
-        if self.info.get("graph_contract") in GRAPH_CONTRACTS_V5:
+        if self.info.get("graph_contract") in GRAPH_CONTRACTS_V5_FAMILY:
             metadata.update(style="spoken" if options.get("style") is None else str(options["style"]).strip().lower())
         return SynthesisResult(audio=audio, sample_rate=self.sample_rate, metadata=metadata)
 
@@ -626,7 +698,8 @@ class NativeRuntime:
         steps = request.steps or self.default_steps
         sampler = (request.sampler or self.default_sampler).lower()
         result = self.render_records(records, normalize=request.normalize_text, progress=progress, steps=steps, sampler=sampler,
-                                     speed=request.speed, seed=request.seed, temperature=request.temperature, style=request.style)
+                                     speed=request.speed, seed=request.seed, temperature=request.temperature, style=request.style,
+                                     creak_rule=request.creak_rule, edge_silence=request.edge_silence)
         if not result.metadata["chunks"]:
             raise ValueError("Nothing to speak: the text has no words")
         first = result.metadata["chunks"][0]
@@ -637,9 +710,19 @@ class NativeRuntime:
     # --- singing -----------------------------------------------------------------------------------------------------
     def _sing_request(self, score: Mapping[str, Any] | str, voice_id: str | None, language: str | None = None, *, seed: int | None = None,
                       steps: int | None = None, sampler: str | None = None, decoder: str | None = None, guidance: float | None = None,
-                      register: bool = True, transpose: int = 0) -> SingRequest:
+                      register: bool = True, transpose: int = 0, pitch_follow: float = 1.0, pitch_level: bool = False) -> SingRequest:
+        from .singing import check_pitch_follow
+        pitch_follow = check_pitch_follow(pitch_follow)
         request = SingRequest()
-        self.library.lib.scyllasband_sing_request_init(c.byref(request))
+        if self.library.has_sing_request_init_sized:
+            self.library.lib.scyllasband_sing_request_init_sized(c.byref(request), c.sizeof(SingRequest))
+        else:
+            self.library.lib.scyllasband_sing_request_init(c.byref(request))
+        if self.library.has_pitch_settings:
+            request.pitch_follow, request.pitch_level = pitch_follow, int(bool(pitch_level))
+        elif pitch_follow != 1.0 or pitch_level:
+            raise ValueError(f"{self.library.path} is ABI {self.library.version}, which has no pitch settings for singing; they need "
+                             "ABI 3.4 or later (python -m scyllasband build-native) or --engine python")
         request._keep = [_score_bytes(score), _optional_text(voice_id, "voice"), _optional_text(language, "language"),
                          _optional_text(decoder, "decoder")]
         request.score_json, request.voice_id, request.language, request.decoder = request._keep
@@ -663,14 +746,15 @@ class NativeRuntime:
 
     def sing(self, score: Mapping[str, Any], voice_id: str, language: str | None = None, *, seed: int | None = None,
              steps: int | None = None, sampler: str | None = None, decoder: str | None = None, guidance: float | None = None,
-             register: bool = True, transpose: int = 0, progress: TextIO | None = None) -> SynthesisResult:
+             register: bool = True, transpose: int = 0, progress: TextIO | None = None, pitch_follow: float = 1.0,
+             pitch_level: bool = False) -> SynthesisResult:
         if not self.supports_singing:
             raise ValueError("Singing needs a v4 bundle with delivery modes; this bundle is spoken only. Download a current model: "
                              "python -m scyllasband download --yes")
         language = self.resolve_language_for_voice(voice_id, language)
         pieces, phrases, plan, summary = [], [], {}, {}
         events = self.sing_events(score, voice_id, language, seed=seed, steps=steps, sampler=sampler, decoder=decoder, guidance=guidance,
-                                  register=register, transpose=transpose)
+                                  register=register, transpose=transpose, pitch_follow=pitch_follow, pitch_level=pitch_level)
         try:
             for event in events:
                 if event.type == 1:

@@ -53,7 +53,7 @@ The model is downloaded from [`spybyscript/scyllasband`](https://huggingface.co/
 
 | Control | Range | Default | Effect |
 | --- | --- | --- | --- |
-| Intensity | −2 to 2 | 0 | Calm (negative) to intense (positive): how much the voice puts into the line |
+| Intensity | −2 to 2 unless the model sets another range | 0 | Calm (negative) to intense (positive): how much the voice puts into the line |
 | Pace | −2 to 2 | 0 | Slower (negative) to faster (positive): the words and the pauses between them |
 | Pitch | −2 to 2 | 0 | Shifts the voice's pitch, in semitones |
 
@@ -68,6 +68,8 @@ python -m scyllasband speak --voice ink --language en_gb --intensity -1 --pace -
 
 python -m scyllasband speak --voice gwen --delivery intensity=1,pace=0.5,pitch=1 -o bright.wav "Good morning, everyone!"
 ```
+
+Intensity and pace work best on text of about ten words or more. On shorter lines, such as a single word or a brief exclamation, they have less room to act and the result is less predictable; leaving them at 0 is recommended there.
 
 Unspecified controls take the voice's default. A passage of only a word or two, such as a lone "Yes.", is spoken with the voice's own intensity and pace, as the model was trained; its pitch shift still applies.
 
@@ -92,7 +94,7 @@ python -m scyllasband plan --voice scylla "Print the sentence plan as JSON."
 | Option | Default | Effect |
 | --- | --- | --- |
 | `--voice`, `--language` | `scylla`, the voice's English | Voice and locale; `en` picks the voice's own English |
-| `--intensity`, `--pace`, `--pitch` | the voice's own | Delivery controls, −2 to 2 (see [Delivery controls](#delivery-controls)) |
+| `--intensity`, `--pace`, `--pitch` | the voice's own | Delivery controls, −2 to 2 unless the model sets another range (see [Delivery controls](#delivery-controls)) |
 | `--delivery` | the voice's own | The same as one string, e.g. `intensity=1,pace=-0.5,pitch=0` |
 | `--speed` | 1.0 | A plain time stretch on top of pace; 1.2 is 20% faster |
 | `--steps`, `--sampler` | 4, `euler` | Flow sampling. The flow is trained for few-step sampling, so Euler with 4 steps (four model evaluations) is the default. Heun evaluates the model twice per step: `--sampler heun --steps 8` costs four times as much and sounds slightly sharper. Fewer steps are faster still; listen when trading quality for speed |
@@ -176,7 +178,7 @@ result = runtime.synthesize(SynthesisRequest(
     text="It is a real pleasure to meet you.",
     voice_id="ariadne",
     language="en_us",
-    intensity=1.0,       # -2 (calm) to 2 (intense); None is the voice's own
+    intensity=1.0,       # -2 (calm) to 2 (intense) unless the model sets another range; None is the voice's own
     pace=-0.5,           # -2 (slower) to 2 (faster)
     pitch=0.0,           # semitones
     seed=2027,
@@ -249,6 +251,13 @@ An installed package also provides `scyllasband-sing`. A score is the lyric, the
 New to music? [Make It Sing](https://youtu.be/e6yHVbkVcTs) builds a score from nothing, shows what bad values do (the runtime's own errors, a long word crammed onto one note, bpm 400) and stretches one tune over a whole song; [examples/make_it_sing](examples/make_it_sing/README.md) has every score from it.
 
 Singing uses the bundle's singing settings (`v4-20261106`: 4 Euler steps without guidance, the flow distilled from guided 8-step Heun sampling, so a phrase costs the flow what a spoken passage does; the BigVGAN decoder where the bundle carries it; `--steps`, `--sampler`, `--guidance` and `--decoder` override them) and the score's timing in place of the duration and pitch predictors. `--turboSing` (same as `--decoder vocos`) decodes with Vocos, the speech decoder: decoding then costs about as much as for speech instead of most of the render, at the price of some harmonic artefacts on sustained notes in some voices. In Python, `runtime.sing(score, voice_id, language=None, seed=None, steps=None, sampler=None, decoder=None)` returns the same `SynthesisResult` as `synthesize`, with the phrase plan in `metadata["phrases"]`; `runtime.supports_singing` tells whether the loaded bundle can sing. Singing requires a v4 bundle (graph contract `scyllasband_measured_controls_v4`); v3 bundles speak exactly as before and report that they cannot sing.
+
+A bundle with a pitch graph for singing (`controls.delivery_modes.singing.pitch_model`) samples each phrase's pitch contour from the score: the written notes plus an offset per frame, which carries the drift, the glides between notes and the vibrato of a take. Two settings shape that contour, and the flow and the decoder both follow the result:
+
+- `--pitch-level` (Python: `pitch_level=True`) subtracts each phrase's median offset from the whole phrase, so the phrase sits on the written pitch while glides and vibrato keep their shape. The median is read inside the notes, at least 4 frames from their edges; a phrase with fewer than 10 frames to read is left as it is. It is useful when several voices sing the same passage.
+- `--pitch-follow W` (Python: `pitch_follow=W`, from 0 to 1) is the share of the offset that is kept, after the level: 1 keeps it all, 0 sings the written notes with the sampled voicing. Below 1 each change of note is also spread over about 70 ms as a raised cosine, weighted 1 - W, so the notes do not step.
+
+The defaults (`pitch_follow` 1, `pitch_level` off) leave the contour as sampled. A bundle without the pitch graph takes both settings and ignores them, as does a phrase that is given its own contour.
 
 ## Voices and languages
 
@@ -353,3 +362,89 @@ Scylla's Band builds on:
 - [Vocos](https://arxiv.org/abs/2306.00814) and `charactr/vocos-mel-24khz` for the 24 kHz decoder backbone.
 - [DeepPhonemizer](https://github.com/as-ideas/DeepPhonemizer) lineage for the Scylla's Band G2P training workflow.
 - [Montreal Forced Aligner](https://montreal-forced-aligner.readthedocs.io/) for alignment-derived duration supervision in the training pipeline.
+
+### Local expressive auditions
+
+For the measured-control models (v3 and later), the local extension supplies
+seven reusable speech audition recipes: Neutral, Soft, Assertive, Warm,
+Bright, Lower pitch and Higher pitch.
+
+```sh
+python -m scyllasband speak --voice scylla --expression Soft \
+    --seed 5 --text "It's good to hear from you." -o soft.wav --metadata soft.json
+```
+
+Use `--expression-file` for a saved schema-2 style. Python callers can use
+`scyllasband.voice_style.VoiceStyle`, `save_style`, `load_style` and
+`render_expression` with either runtime. Omitted intensity, pace and pitch
+retain voice defaults; explicit values must be within both the portable
+[-2, 2] preset range and the bundle's advertised limits. The runtime
+validates style-specific control support. Explicit delivery overrides and
+expression presets cannot be combined. The old v2 schema-1 styles are
+rejected rather than numerically translated.
+
+Pitch uses the model's semitone control. Weight, resonance and air are
+optional local FFmpeg spectral EQ (220 Hz bass, 1200 Hz peaking, 3500 Hz
+treble respectively, ±6 dB), not learned vocal traits. They are offline
+audition effects, preserve the sample count, and require FFmpeg only when
+enabled. They do not change native synthesis or the live voice settings.
+The new presets are heuristic audition starting points, not calibrated
+equivalents of v2 emotion controls. Streaming and the old voice studio UI
+are not yet integrated with these recipes.
+
+### Experimental v4 voice design
+
+The local voice-design extension can append new voice IDs to the exact
+v4-20261106 LiteRT model, in a separate bundle:
+
+```sh
+python -m scyllasband.voice_blend --bundle models/litert \
+    --output my-voice-bundle --blend silk:scylla:gwen:0.5
+python -m scyllasband speak --bundle my-voice-bundle --backend litert \
+    --voice silk --seed 5 --text "Hello there." -o silk.wav
+```
+
+The optional three extra weights on a pair recipe control identity, prosody
+and Vocos conditioning independently. Python `Mixture` supports two to four
+parents with normalized weights; `voice_studio.DesignBook` saves portable
+recipes, and `--recipe FILE` builds them. Deterministic discovery and
+interpolation sweeps are available through the recipe module. Recipes express
+conditioning interpolation, not acoustically calibrated identities or
+guaranteed perceptual traits. The v2 recipe format is readable, but the same
+weights on different models do not guarantee the same sound.
+
+The exporter only accepts the pinned manifest and graph hashes. It preserves
+the trained rows, appends rows across all audited signatures, and retains
+shared parent locales. The original bundle is never modified. The derived
+bundle excludes BigVGAN (its speaker selector differs from Vocos); its
+manifest uses Vocos for singing, but derived singing has not been qualified.
+The original BigVGAN remains available in the unmodified source bundle.
+This port supplies the builder and recipe/discovery core, not the interactive
+studio, in-memory preview, or preference-learning UI. v5 graphs require a
+separate qualification once the corresponding weights are available.
+
+### Offline Voice Studio
+
+Open the restored Tk desktop designer with a qualified v4 LiteRT source
+and local native library:
+
+```sh
+python -m scyllasband.voice_studio --bundle /path/to/v4/litert \
+    --library /path/to/libscyllasband_native.so gui
+```
+
+Compare original voices and blends, edit independent conditioning ratios,
+generate sweeps, explore two-to-four-parent recipes, audition expressions,
+compare descriptive acoustic measurements, rate neutral candidates, and
+save recipes, feedback, audition galleries or separate model bundles.
+Feedback profiles are bound to the source manifest; older v2 feedback is
+not assumed to apply to v4. No network or server is required.
+
+The GUI currently previews using qualified static graph export instead of
+the old v2 dynamic conditioning runtime. Uncached designs require temporary
+graph generation; the UI uses one background worker, a bounded session PCM
+cache and latest-only preview requests. Slider-triggered playback is opt-in
+and slower on cache misses. Temporary files live alongside the source
+bundle (not inside it), so that parent directory must be writable and have
+space for a derived model. They are removed when the session closes.
+Saved galleries and bundles are independent of the temporary session.

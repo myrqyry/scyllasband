@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <set>
 #include <stdexcept>
 
@@ -285,7 +286,7 @@ std::pair<std::vector<std::string>, std::vector<int>> word_layout(const std::vec
 }
 
 std::vector<int> score_durations(const std::vector<std::string>& phones, const std::vector<int>& word_starts, const std::vector<ScoreWord>& words,
-                                 int64_t total_frames, double vowel_share, int hop, int sample_rate) {
+                                 int64_t total_frames, double vowel_share, int hop, int sample_rate, const std::vector<ScoreNote>* notes) {
     std::size_t first = 0;
     while (first < phones.size() && phones[first] == kSilencePhone) ++first;
     std::vector<std::size_t> starts = {first};
@@ -326,14 +327,71 @@ std::vector<int> score_durations(const std::vector<std::string>& phones, const s
         } else {
             c = std::max<int64_t>(1, floor_div(n, std::max<int64_t>(1, consonant_count)));
         }
-        for (std::size_t i : consonants) durations[i] = c;
-        const int64_t left = n - c * consonant_count;
-        if (!vowels.empty()) {
-            const int64_t shared = std::max(left, vowel_count);
-            const int64_t share = floor_div(shared, vowel_count), extra = floor_mod(shared, vowel_count);
-            for (std::size_t k = 0; k < vowels.size(); ++k) durations[vowels[k]] = share + (static_cast<int64_t>(k) < extra ? 1 : 0);
-        } else if (!consonants.empty()) {
-            durations[consonants.back()] += std::max<int64_t>(0, left);
+        // One syllable per note: the word's notes, and its vowel groups cut to match them (singing.py note_syllables).
+        std::vector<int64_t> edges;
+        for (std::size_t k = 0; notes && k < notes->size(); ++k) {
+            const ScoreNote& note = (*notes)[k];
+            if (note.midi && note.start >= words[gi].start - 1e-3 && note.end <= words[gi].end + 1e-3) {
+                edges.push_back(round_half_even(note.start * sample_rate / hop));
+            }
+        }
+        std::vector<std::vector<std::size_t>> runs;
+        if (edges.size() >= 2) {
+            bool open = false;
+            for (std::size_t i = g0; i < last; ++i) {
+                if (sounding(phones[i]).empty()) continue;
+                if (!is_vowel_v5(phones[i])) {
+                    open = false;
+                    continue;
+                }
+                if (!open) runs.emplace_back();
+                open = true;
+                runs.back().push_back(i);
+            }
+            while (!runs.empty() && runs.size() < edges.size()) {
+                std::size_t longest = 0;
+                for (std::size_t j = 1; j < runs.size(); ++j) {
+                    if (runs[j].size() > runs[longest].size()) longest = j;
+                }
+                if (runs[longest].size() < 3) break;
+                std::vector<std::size_t> rest(runs[longest].begin() + 2, runs[longest].end());
+                runs[longest].resize(2);
+                runs.insert(runs.begin() + static_cast<std::ptrdiff_t>(longest) + 1, std::move(rest));
+            }
+        }
+        if (edges.size() >= 2 && runs.size() == edges.size()) {
+            edges.push_back(f1);
+            int64_t at = f0;
+            std::size_t next_phone = g0;
+            for (std::size_t k = 0; k < runs.size(); ++k) {
+                // The consonants in front of the group; the last syllable also takes the word's closing consonants.
+                std::vector<std::size_t> onset;
+                for (std::size_t i = next_phone; i < last; ++i) {
+                    const bool before = i < runs[k].front(), after = k + 1 == runs.size() && i > runs[k].back();
+                    if ((before || after) && !sounding(phones[i]).empty() && !is_vowel_v5(phones[i])) onset.push_back(i);
+                }
+                next_phone = runs[k].back() + 1;
+                const int64_t onsets = static_cast<int64_t>(onset.size()), nucleus = static_cast<int64_t>(runs[k].size());
+                const int64_t room = std::max(edges[k + 1] - at, onsets + nucleus);
+                int64_t each = std::min<int64_t>(kMaxConsonantFrames, std::max<int64_t>(1, round_half_even(static_cast<double>(room) * (1 - vowel_share) /
+                                                                                                           static_cast<double>(std::max<int64_t>(1, onsets)))));
+                while (onsets > 0 && room - each * onsets < nucleus && each > 1) --each;
+                for (std::size_t i : onset) durations[i] = each;
+                const int64_t shared = std::max(room - each * onsets, nucleus);
+                const int64_t share = floor_div(shared, nucleus), extra = floor_mod(shared, nucleus);
+                for (std::size_t j = 0; j < runs[k].size(); ++j) durations[runs[k][j]] = share + (static_cast<int64_t>(j) < extra ? 1 : 0);
+                at += each * onsets + shared;
+            }
+        } else {
+            for (std::size_t i : consonants) durations[i] = c;
+            const int64_t left = n - c * consonant_count;
+            if (!vowels.empty()) {
+                const int64_t shared = std::max(left, vowel_count);
+                const int64_t share = floor_div(shared, vowel_count), extra = floor_mod(shared, vowel_count);
+                for (std::size_t k = 0; k < vowels.size(); ++k) durations[vowels[k]] = share + (static_cast<int64_t>(k) < extra ? 1 : 0);
+            } else if (!consonants.empty()) {
+                durations[consonants.back()] += std::max<int64_t>(0, left);
+            }
         }
         int64_t end = f0;
         for (std::size_t i = g0; i < last; ++i) end += durations[i];
@@ -342,6 +400,107 @@ std::vector<int> score_durations(const std::vector<std::string>& phones, const s
         cursor = end + durations[last];
     }
     return std::vector<int>(durations.begin(), durations.end());
+}
+
+namespace {
+
+// A phone without its marks: the bundle's strip characters off its ends where it lists them, else sounding().
+unicode::Text fit_core(const std::string& phone, const SingingControls& controls) {
+    if (controls.fit_strip.empty()) return sounding(phone);
+    unicode::Text text = unicode::decode(phone);
+    std::size_t first = 0, last = text.size();
+    while (first < last && controls.fit_strip.find(text[first]) != std::u32string::npos) ++first;
+    while (last > first && controls.fit_strip.find(text[last - 1]) != std::u32string::npos) --last;
+    return text.substr(first, last - first);
+}
+
+bool fit_vowel(const unicode::Text& core, const std::string& phone, const SingingControls& controls) {
+    if (controls.fit_vowels.empty()) return is_vowel_v5(phone);
+    return !core.empty() && controls.fit_vowels.find(core[0]) != std::u32string::npos;
+}
+
+}  // namespace
+
+std::vector<int> consonant_fit(const std::vector<std::string>& phones, const std::vector<int>& durations, const std::vector<int>& word_starts,
+                               const SingingControls& controls) {
+    std::vector<int> out = durations;
+    std::size_t first = 0;
+    while (first < phones.size() && phones[first] == kSilencePhone) ++first;
+    std::vector<std::size_t> starts = {first};
+    for (int start : word_starts) starts.push_back(static_cast<std::size_t>(start));
+    starts.push_back(phones.size());
+    // The class that lists the phone without its marks, else the one that lists its first character.
+    auto class_of = [&](const std::string& phone) -> const std::array<int, 3>* {
+        const unicode::Text text = fit_core(phone, controls);
+        const std::string core = unicode::encode(text), head = text.empty() ? std::string() : unicode::encode(text.substr(0, 1));
+        const std::string* name = nullptr;
+        for (const auto& [label, members] : controls.consonant_classes) {
+            if (std::find(members.begin(), members.end(), core) != members.end()) {
+                name = &label;
+                break;
+            }
+        }
+        for (std::size_t c = 0; !name && c < controls.consonant_classes.size(); ++c) {
+            const auto& members = controls.consonant_classes[c].second;
+            if (std::find(members.begin(), members.end(), head) != members.end()) name = &controls.consonant_classes[c].first;
+        }
+        if (!name) return nullptr;
+        auto target = controls.consonant_targets.find(*name);
+        return target == controls.consonant_targets.end() ? nullptr : &target->second;
+    };
+    for (std::size_t g = 0; g + 1 < starts.size(); ++g) {
+        std::vector<std::size_t> heard, vowels;   // the word's sounding phones, and which of them (by position) are vowels
+        for (std::size_t i = starts[g]; i < starts[g + 1]; ++i) {
+            const unicode::Text core = fit_core(phones[i], controls);
+            if (phones[i].rfind("<", 0) == 0 || core.empty()) continue;
+            if (fit_vowel(core, phones[i], controls)) vowels.push_back(heard.size());
+            heard.push_back(i);
+        }
+        if (vowels.empty()) continue;
+        for (std::size_t k = 0; k < heard.size(); ++k) {
+            if (std::find(vowels.begin(), vowels.end(), k) != vowels.end()) continue;
+            const std::array<int, 3>* target = class_of(phones[heard[k]]);
+            if (!target) continue;
+            const int want = (*target)[k == 0 ? 0 : k + 1 == heard.size() ? 2 : 1];
+            if (out[heard[k]] <= want) continue;
+            auto later = std::find_if(vowels.begin(), vowels.end(), [&](std::size_t v) { return v > k; });
+            out[heard[later != vowels.end() ? *later : vowels.back()]] += out[heard[k]] - want;
+            out[heard[k]] = want;
+        }
+    }
+    return out;
+}
+
+std::vector<int> beat_shift(const std::vector<std::string>& phones, const std::vector<int>& durations, const SingingControls& controls) {
+    const int margin = controls.beat_margin;
+    std::vector<int> out = durations;
+    const std::size_t count = phones.size();
+    auto token = [&](std::size_t i) { return phones[i].rfind("<", 0) == 0; };
+    auto heard = [&](std::size_t i) { return !token(i) && !fit_core(phones[i], controls).empty(); };
+    auto vowel = [&](std::size_t i) { return heard(i) && fit_vowel(fit_core(phones[i], controls), phones[i], controls); };
+    for (std::size_t i = 0; i < count;) {
+        if (!(heard(i) && !vowel(i) && out[i] > 0)) {
+            ++i;
+            continue;
+        }
+        std::size_t j = i;
+        while (j < count && ((!heard(j) && !token(j)) || (heard(j) && !vowel(j)))) ++j;
+        if (j < count && vowel(j)) {
+            int length = 0;
+            for (std::size_t t = i; t < j; ++t) length += out[t];
+            std::ptrdiff_t k = static_cast<std::ptrdiff_t>(i) - 1;
+            while (k >= 0 && (out[static_cast<std::size_t>(k)] == 0 || (heard(static_cast<std::size_t>(k)) && !vowel(static_cast<std::size_t>(k))))) --k;
+            if (k >= 0) {
+                const std::size_t donor = static_cast<std::size_t>(k);
+                if ((phones[donor] == controls.beat_silence && out[donor] >= length) || (vowel(donor) && out[donor] >= length + margin)) {
+                    out[donor] -= length;
+                    out[j] += length;
+                }
+            }
+        }
+        i = std::max(j, i + 1);
+    }
+    return out;
 }
 
 bool is_vowel(const std::string& phone) {
@@ -499,11 +658,55 @@ SongPlan plan_song(const Score& input, SongFrontend& frontend, const std::string
         const Phrase& phrase = phrases[index];
         std::vector<std::string> words;
         for (const ScoreWord& word : phrase.words) words.push_back(word.text);
-        const int64_t total = round_half_even(phrase.notes.back().end * sample_rate / hop) + 2;
+        int64_t total = round_half_even(phrase.notes.back().end * sample_rate / hop) + 2;
+        if (controls.phrase_room) {   // room at the line's end: on to the next phrase's start (times to 0.1 ms), the last one a breath longer
+            auto tenth_ms = [](double seconds) { return std::round(seconds * 1e4) / 1e4; };
+            const double room = index + 1 < phrases.size()
+                                    ? (controls.to_next_phrase ? tenth_ms(phrases[index + 1].start) - tenth_ms(phrase.start) : 0.0)
+                                    : static_cast<double>(total) * hop / sample_rate + controls.last_phrase_seconds;
+            total = std::min(std::max(total, round_half_even(room * sample_rate / hop)), max_frames);
+        }
         // v5: read and timed as the model's sung rows were (the phrase read once, no non-verbal table).
-        auto [phones, starts] = controls.v5 ? word_layout(line_phones(words, frontend, language)) : word_phones(words, frontend, language);
-        std::vector<int> durations = controls.v5 ? score_durations(phones, starts, phrase.words, total, share, hop, sample_rate)
+        std::vector<std::string> phones;
+        std::vector<int> starts;
+        if (controls.v5) {
+            auto groups = line_phones(words, frontend, language);
+            for (auto& group : groups) {   // sung diction: one phone for another, before the phrase is timed
+                for (std::string& phone : group) {
+                    for (const auto& [from, to] : controls.diction) {
+                        if (phone == from) {
+                            phone = to;
+                            break;
+                        }
+                    }
+                }
+            }
+            std::tie(phones, starts) = word_layout(groups);
+        } else {
+            std::tie(phones, starts) = word_phones(words, frontend, language);
+        }
+        std::vector<int> durations = controls.v5 ? score_durations(phones, starts, phrase.words, total, share, hop, sample_rate,
+                                                                   controls.syllable_timing ? &phrase.notes : nullptr)
                                                  : phone_durations(phones, starts, phrase.words, total, share, hop, sample_rate);
+        if (controls.consonant_fit) durations = consonant_fit(phones, durations, starts, controls);
+        if (controls.beat_shift) durations = beat_shift(phones, durations, controls);
+        if (!controls.rest_mark.empty()) {
+            // The sounded-pause mark in front of every long silence after the first word (singing.py mark_sounded_rests).
+            std::vector<std::string> marked;
+            std::vector<int> marked_durations, moved;
+            for (std::size_t i = 0; i < phones.size(); ++i) {
+                if (phones[i] == kSilencePhone && (i > 0 || !controls.mark_after_first_word) && durations[i] >= controls.sounded_rest_frames) {
+                    marked.push_back(controls.rest_mark);
+                    marked_durations.push_back(0);
+                }
+                moved.push_back(static_cast<int>(marked.size()));
+                marked.push_back(phones[i]);
+                marked_durations.push_back(durations[i]);
+            }
+            for (int& start : starts) start = moved[static_cast<std::size_t>(start)];
+            phones = std::move(marked);
+            durations = std::move(marked_durations);
+        }
         int64_t frames = 0;
         for (int value : durations) frames += value;
         if (frames > max_frames) {
@@ -514,6 +717,7 @@ SongPlan plan_song(const Score& input, SongFrontend& frontend, const std::string
         PhrasePlan item;
         item.index = static_cast<int>(index);
         item.phrase = phrase;
+        if (controls.phrase_room) item.phrase.end = phrase.start + static_cast<double>(frames) * hop / sample_rate;
         item.sentence.phones = std::move(phones);
         item.sentence.word_starts = std::move(starts);
         item.durations = std::move(durations);
@@ -534,10 +738,11 @@ SingSettings resolve_sing_settings(const SongFrontend& frontend, const SingReque
     out.steps = request.steps > 0 ? request.steps : (singing.steps > 0 ? singing.steps : 8);
     out.sampler = lower(request.sampler.empty() ? (singing.sampler.empty() ? std::string("heun") : singing.sampler) : request.sampler);
     if (out.sampler != "heun" && out.sampler != "euler") throw std::invalid_argument("Unsupported sampler '" + out.sampler + "'; choose heun or euler");
-    const std::string preferred = singing.decoder.empty() ? std::string("vocos") : singing.decoder;
-    // A preferred decoder the bundle does not carry gives way to vocos; on a v5 bundle only when the manifest marks that
-    // decoder "required": false.
-    out.decoder = request.decoder.empty() ? (frontend.has_decoder(preferred) || singing.decoder_required ? preferred : std::string("vocos"))
+    const std::string fallback = frontend.default_decoder();
+    const std::string preferred = singing.decoder.empty() ? fallback : singing.decoder;
+    // A preferred decoder the bundle does not carry gives way to the speech decoder (vocos); on a v5 bundle only when the
+    // manifest marks that decoder "required": false.
+    out.decoder = request.decoder.empty() ? (frontend.has_decoder(preferred) || singing.decoder_required ? preferred : fallback)
                                           : lower(request.decoder);
     if (!frontend.has_decoder(out.decoder)) {
         throw std::invalid_argument("This bundle has no '" + out.decoder + "' decoder; it has " + join(frontend.available_decoders(), ", "));
@@ -547,11 +752,18 @@ SingSettings resolve_sing_settings(const SongFrontend& frontend, const SingReque
     }
     out.guidance = request.guidance.value_or(singing.guidance);
     if (!std::isfinite(out.guidance)) throw std::invalid_argument("guidance must be finite");
+    if (!singing.guidance_enabled && out.guidance != 1.0) {
+        throw std::invalid_argument("This bundle sings without guidance (controls.delivery_modes.singing.guidance_enabled is false); "
+                                    "leave guidance unset");
+    }
     out.guidance_steps = singing.guidance_steps;
     if (out.guidance_steps == "first_half") {
         out.guidance_until = 0.5;
+    } else if (out.guidance_steps == "none") {
+        out.guidance_until = 0.0;
     } else if (out.guidance_steps != "all") {
-        throw std::invalid_argument("Unknown controls.delivery_modes.singing.guidance_steps '" + out.guidance_steps + "'; this runtime knows all, first_half");
+        throw std::invalid_argument("Unknown controls.delivery_modes.singing.guidance_steps '" + out.guidance_steps +
+                                    "'; this runtime knows all, first_half, none");
     }
     return out;
 }
@@ -563,6 +775,7 @@ ResolvedSing resolve_sing_request(SongFrontend& frontend, const Score& score, co
     if (out.voice.empty()) throw std::invalid_argument("A voice is required");
     out.language = frontend.resolve_language(out.voice, request.language);
     check_style(frontend.singing(), score);
+    if (!(request.pitch_follow >= 0.0 && request.pitch_follow <= 1.0)) throw std::invalid_argument("pitch_follow must be a number from 0 to 1");
     out.score = score;
     out.settings = resolve_sing_settings(frontend, request);
     return out;

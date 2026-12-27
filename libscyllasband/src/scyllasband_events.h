@@ -32,17 +32,28 @@ bool is_punctuation_phone(const std::string& phone);
 // Pause-content marks of a v5 vocabulary (<nonverbal>, <breath>): zero-frame tokens in front of the punctuation run before a
 // pause; they reach that pause's frames as a modifier-event bit.
 bool is_pause_mark(const std::string& phone);
+// Non-verbal marks (vocabularies that hold them; a bundle asks for them in controls.nonverbal_marks): a zero-frame token in
+// front of a non-verbal word, followed by a second one for the word's long spelling. They reach the frames of the phones they
+// describe as modifier-event bits: from the mark to the next <token> or the end (events.py span_mark_spans).
+inline const char* const kSpanMark = "<nv>";
+inline const char* const kSpanLong = "<nv_long>";
+bool is_span_mark(const std::string& phone);
+struct MarkedSpan {
+    std::size_t first, end;  // phones [first, end)
+    bool is_long;
+};
+std::vector<MarkedSpan> span_mark_spans(const std::vector<std::string>& phones);
 // `phones` of one sentence (silence to silence) with `mark` in front of the punctuation run before every pause that follows
 // punctuation; `moved[i]` = the new index of original phone i. The leading silence is never marked, the trailing one only
 // with `last` (a sentence followed by more of the passage).
 std::vector<std::string> mark_sounded_pauses(const std::vector<std::string>& phones, bool last, const std::string& mark, std::vector<int>& moved);
 
 // Rounded frames (half to even): punctuation and modifiers 0, <sil> may be 0, every other phone at least 1. `pause_scale`
-// multiplies <sil> frames on top of `scale` (pace moves pauses with the words). The <sil> at each index in `min_pauses`
-// lasts at least `min_pause_frames` x `scale` frames.
+// multiplies <sil> frames on top of `scale` (pace moves pauses with the words), `speech_scale` the frames of every other
+// phone. The <sil> at each index in `min_pauses` lasts at least `min_pause_frames` x `scale` frames.
 std::vector<int> frames_to_durations(const std::vector<float>& values, const std::vector<std::string>& phones, double scale,
                                      double pause_scale = 1.0, const std::vector<int>& min_pauses = {},
-                                     double min_pause_frames = 0.0);
+                                     double min_pause_frames = 0.0, double speech_scale = 1.0);
 
 // `durations` with the minimum lengths of an opening "Uh-uh" / "Nuh-uh" (v5): where the first word after a sentence start
 // (`sentence_starts`: the index of the silence in front of each sentence) is that word, with only the silence, an "n" and
@@ -51,6 +62,9 @@ std::vector<int> frames_to_durations(const std::vector<float>& values, const std
 // at the end of a sentence its own lengths are right.
 std::vector<int> opening_minimums(const std::vector<std::string>& phones, const std::vector<int>& durations,
                                   const std::vector<int>& sentence_starts = {0});
+
+std::vector<int> enforce_punctuation_pause_floor(const std::vector<std::string>& phones, std::vector<int> durations,
+                                                 double pause_ms, double speed, int sample_rate, int samples_per_frame);
 
 // Modifier tokens in id order, each with its own bit.
 std::map<std::string, int64_t> modifier_bits(const std::map<std::string, int>& token_to_id);

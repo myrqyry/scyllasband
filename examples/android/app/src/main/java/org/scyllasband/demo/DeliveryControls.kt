@@ -14,6 +14,7 @@ class DeliveryControls(root: View, inflater: LayoutInflater) {
     private class AxisSlider(val bar: SeekBar, val value: TextView, val range: ClosedFloatingPointRange<Float>)
 
     private val sliders: Map<String, AxisSlider>
+    private val presetButtons: List<Button>
 
     var delivery: ScyllasBandDelivery
         get() = ScyllasBandDelivery(intensity = axis("intensity"), pace = axis("pace"), pitch = axis("pitch"))
@@ -43,11 +44,26 @@ class DeliveryControls(root: View, inflater: LayoutInflater) {
             axis to slider
         }
         val presetRow = root.findViewById<ViewGroup>(R.id.presetRow)
-        DeliveryPreset.entries.forEach { preset ->
+        presetButtons = DeliveryPreset.entries.map { preset ->
             val button = inflater.inflate(R.layout.button_preset, presetRow, false) as Button
             button.setText(preset.titleResource)
             button.setOnClickListener { delivery = preset.delivery }
             presetRow.addView(button)
+            button
+        }
+    }
+
+    /** False greys out intensity, pace, and presets (a speech style trained without them); pitch stays. */
+    fun setIntensityAndPaceEnabled(enabled: Boolean) {
+        for (name in listOf("intensity", "pace")) {
+            val slider = sliders.getValue(name)
+            slider.bar.isEnabled = enabled
+            slider.bar.alpha = if (enabled) 1f else 0.4f
+            slider.value.alpha = if (enabled) 1f else 0.4f
+        }
+        presetButtons.forEach { button ->
+            button.isEnabled = enabled
+            button.alpha = if (enabled) 1f else 0.4f
         }
     }
 
