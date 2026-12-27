@@ -1149,7 +1149,7 @@ class Engine:
         if off is not None and self.v5_2:
             off[CONTOUR_INPUT] = np.zeros_like(feeds[CONTOUR_INPUT])
         if off is not None and self.feeds_delivery_mode:
-            off[DELIVERY_MODE_INPUT] = _scalar(self.spoken_mode)
+            off[DELIVERY_MODE_INPUT] = _scalar(self.flow_rows.get(self.spoken_mode, self.spoken_mode))
         fused = flows.get(frames) if (str(sampler).lower(), int(steps)) == self.fused_flow and not guided else None
 
         def velocity(current: np.ndarray, t: float) -> np.ndarray:

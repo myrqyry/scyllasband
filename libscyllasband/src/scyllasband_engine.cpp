@@ -1444,7 +1444,8 @@ SentenceResult Engine::synthesize_sentence(const Sentence& sentence, const Sente
     auto flow_row = flow_rows_.find(mode_id);
     int64_t flow_mode_id = !score_melody && flow_row != flow_rows_.end() ? flow_row->second : mode_id;
     const std::vector<float> no_melody(guided ? F * 3 : 0, 0.0f), no_contour(guided ? expanded_contour.size() : 0, 0.0f);
-    int64_t no_mode = spoken_mode_;
+    auto spoken_flow_row = flow_rows_.find(spoken_mode_);
+    int64_t no_mode = spoken_flow_row != flow_rows_.end() ? spoken_flow_row->second : spoken_mode_;
     const std::optional<double> guidance_until = sung ? sung->guidance_until : std::nullopt;
     const float scale = static_cast<float>(guidance);
     auto conditioned = [&](const std::vector<float>& state, double time, const std::vector<float>& melody_input, const int64_t* mode,

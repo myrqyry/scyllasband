@@ -116,7 +116,7 @@ Synthesis uses the bundle defaults (Euler, 4 steps); `steps` is an optional para
 
 ## Modules
 
-- `libscyllasband` is the shared C++ runtime (ABI 3.3.0).
+- `libscyllasband` is the shared C++ runtime (ABI 3.4.0).
 - `scyllasband-android` builds it with `-DSCYLLASBAND_BACKEND=litert|onnx`, adds the JNI layer, installs the bundle and exposes the Kotlin API above.
 - `app` owns the marker editor, point dialog, document segmentation, lifecycle and audio playback (Speak), and the song editor (`sing/`: SongDocument, SongEditing, SingScreen, PianoKeysView, ContourView, SongStore).
 

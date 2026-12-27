@@ -208,6 +208,9 @@ class NativeLibrary:
             self._declare("scyllasband_test_free", None, [c.c_void_p])
         # ABI 3.4: the pitch settings at the end of the sing request.
         self.has_pitch_settings = minor >= 4
+        self.has_sing_request_init_sized = hasattr(lib, "scyllasband_sing_request_init_sized")
+        if self.has_sing_request_init_sized:
+            self._declare("scyllasband_sing_request_init_sized", None, [c.c_void_p, c.c_uint32])
         self.has_viseme_profiles = hasattr(lib, "scyllasband_set_viseme_profiles")
         if self.has_viseme_profiles:
             self._declare("scyllasband_set_viseme_profiles", c.c_int, [c.c_void_p, c.c_uint32])
@@ -226,13 +229,29 @@ class NativeLibrary:
 
     def check_layouts(self) -> None:
         """The request structures declared here must have the library's sizes (each init fills struct_size)."""
-        sing_layout = SingRequest if self.has_pitch_settings else SingRequestV31
-        for structure, init in ((RecordsRequest, self.lib.scyllasband_records_request_init), (sing_layout, self.lib.scyllasband_sing_request_init)):
-            value = SingRequest() if structure is sing_layout else structure()
-            init(c.byref(value))
-            if value.struct_size != c.sizeof(structure):
-                raise NativeUnavailable(f"{self.path}: {structure.__name__} is {value.struct_size} bytes in the library, "
-                                        f"{c.sizeof(structure)} in scyllasband.native")
+        records = RecordsRequest()
+        self.lib.scyllasband_records_request_init(c.byref(records))
+        if records.struct_size != c.sizeof(RecordsRequest):
+            raise NativeUnavailable(f"{self.path}: RecordsRequest is {records.struct_size} bytes in the library, "
+                                    f"{c.sizeof(RecordsRequest)} in scyllasband.native")
+        if self.has_pitch_settings and self.has_sing_request_init_sized:
+            value = SingRequest()
+            self.lib.scyllasband_sing_request_init_sized(c.byref(value), c.sizeof(SingRequest))
+            if value.struct_size != c.sizeof(SingRequest):
+                raise NativeUnavailable(f"{self.path}: SingRequest is {value.struct_size} bytes in the library, "
+                                        f"{c.sizeof(SingRequest)} in scyllasband.native")
+            legacy = SingRequestV31()
+            self.lib.scyllasband_sing_request_init(c.byref(legacy))
+            if legacy.struct_size != c.sizeof(SingRequestV31):
+                raise NativeUnavailable(f"{self.path}: SingRequestV31 is {legacy.struct_size} bytes in the library, "
+                                        f"{c.sizeof(SingRequestV31)} in scyllasband.native")
+        else:
+            sing_layout = SingRequest if self.has_pitch_settings else SingRequestV31
+            value = SingRequest()
+            self.lib.scyllasband_sing_request_init(c.byref(value))
+            if value.struct_size != c.sizeof(sing_layout):
+                raise NativeUnavailable(f"{self.path}: {sing_layout.__name__} is {value.struct_size} bytes in the library, "
+                                        f"{c.sizeof(sing_layout)} in scyllasband.native")
 
     def last_error(self) -> str:
         return (self.lib.scyllasband_last_error() or b"").decode("utf-8", "replace")
@@ -695,7 +714,10 @@ class NativeRuntime:
         from .singing import check_pitch_follow
         pitch_follow = check_pitch_follow(pitch_follow)
         request = SingRequest()
-        self.library.lib.scyllasband_sing_request_init(c.byref(request))
+        if self.library.has_sing_request_init_sized:
+            self.library.lib.scyllasband_sing_request_init_sized(c.byref(request), c.sizeof(SingRequest))
+        else:
+            self.library.lib.scyllasband_sing_request_init(c.byref(request))
         if self.library.has_pitch_settings:
             request.pitch_follow, request.pitch_level = pitch_follow, int(bool(pitch_level))
         elif pitch_follow != 1.0 or pitch_level:

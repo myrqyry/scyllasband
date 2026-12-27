@@ -115,12 +115,30 @@ ScyllasBandEventType event_type(SingEvent::Type type) {
 
 extern "C" {
 
-void scyllasband_sing_request_init(ScyllasBandSingRequest* request) {
+void scyllasband_sing_request_init_sized(ScyllasBandSingRequest* request, uint32_t struct_size) {
     if (request == nullptr) return;
-    std::memset(request, 0, sizeof(*request));
-    request->struct_size = sizeof(ScyllasBandSingRequest);
-    request->use_register = 1;
-    request->pitch_follow = 1.0f;
+    if (struct_size == sizeof(ScyllasBandSingRequest)) {
+        std::memset(request, 0, sizeof(ScyllasBandSingRequest));
+        request->struct_size = sizeof(ScyllasBandSingRequest);
+        request->use_register = 1;
+        request->pitch_follow = 1.0f;
+        return;
+    }
+    if (struct_size == sizeof(SingRequestV31)) {
+        std::memset(request, 0, sizeof(SingRequestV31));
+        request->struct_size = sizeof(SingRequestV31);
+        request->use_register = 1;
+        return;
+    }
+    if (struct_size >= sizeof(request->struct_size)) {
+        const std::size_t n = struct_size < sizeof(ScyllasBandSingRequest) ? struct_size : sizeof(ScyllasBandSingRequest);
+        std::memset(request, 0, n);
+        request->struct_size = struct_size;
+    }
+}
+
+void scyllasband_sing_request_init(ScyllasBandSingRequest* request) {
+    scyllasband_sing_request_init_sized(request, static_cast<uint32_t>(sizeof(SingRequestV31)));
 }
 
 ScyllasBandStatus scyllasband_score_parse(const char* score_json, int32_t transpose, char** out_json) {

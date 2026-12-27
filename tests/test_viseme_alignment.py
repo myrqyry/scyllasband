@@ -124,3 +124,24 @@ class AlignedVisemesTest(unittest.TestCase):
         self.assertIsNone(encode_viseme_alignment([{"phones": ["bogus"], "durations": [1]}], sample_count=LATENT_HOP))
         with self.assertRaises(ValueError):
             build_speech_sidecar(good, sample_count=10 * LATENT_HOP, viseme_set="invalid")
+
+    def test_zero_frame_nonverbal_event_marks_are_accepted(self):
+        chunks = [
+            {
+                "phones": ["<sil>", "h", "ə", "l", "o", "ʊ", "<nonverbal>", "<pause_comma>", "<sil>", "<nv>", "ɑ", "<nv_long>", "<end_stmt>", "<sil>"],
+                "durations": [2, 2, 3, 2, 2, 2, 0, 0, 3, 0, 4, 0, 0, 2],
+                "word_starts": [1, 9],
+            }
+        ]
+        sample_count = sum(chunks[0]["durations"]) * LATENT_HOP
+        sidecar = build_speech_sidecar(chunks, sample_count=sample_count)
+        self.assertIsNotNone(sidecar)
+        self.assertNotIn("<nonverbal>", [p["sym"] for p in sidecar["phonemes"]])
+        self.assertNotIn("<nv>", [p["sym"] for p in sidecar["phonemes"]])
+        self.assertIsNotNone(encode_viseme_alignment(chunks, sample_count=sample_count))
+        self.assertIsNone(
+            build_speech_sidecar(
+                [{"phones": ["a", "<nonverbal>"], "durations": [2, 1]}],
+                sample_count=3 * LATENT_HOP,
+            )
+        )

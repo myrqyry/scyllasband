@@ -411,7 +411,7 @@ namespace {
 ScyllasBandSingRequest sing_request(const UtfChars& score, const UtfChars& voice, const UtfChars& language, const UtfChars& decoder,
                                     jint steps, jfloat guidance, jint transpose, jboolean use_register, jlong seed, jboolean has_seed) {
     ScyllasBandSingRequest request;
-    scyllasband_sing_request_init(&request);
+    scyllasband_sing_request_init_sized(&request, sizeof(request));
     request.score_json = score.get();
     request.voice_id = voice.get();
     request.language = language.get();

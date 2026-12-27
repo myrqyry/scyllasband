@@ -269,9 +269,14 @@ typedef struct {
     int32_t pitch_level;
 } ScyllasBandSingRequest;
 
-/* Fills the defaults and struct_size: no transpose, register on, the bundle's steps, sampler, guidance and decoder, no seed,
-   pitch_follow 1 and pitch_level 0. */
+/* Fills the ABI 3.1.0–3.3.0 prefix (up to `decoder`) with defaults and its struct_size: no transpose, register on,
+   the bundle's steps, sampler, guidance and decoder, and no seed. Preserves the 3.1.0 allocation boundary so callers
+   compiled against ABI 3.1.0–3.3.0 do not overflow. Use scyllasband_sing_request_init_sized for the full 3.4.0 struct. */
 SCYLLASBAND_API void scyllasband_sing_request_init(ScyllasBandSingRequest* request);
+
+/* Size-aware initializer for ScyllasBandSingRequest. Pass sizeof(ScyllasBandSingRequest) to zero and initialize all
+   fields (including pitch_follow 1 and pitch_level 0 for ABI 3.4.0), or the ABI 3.1.0 size to initialize only its prefix. */
+SCYLLASBAND_API void scyllasband_sing_request_init_sized(ScyllasBandSingRequest* request, uint32_t struct_size);
 
 /* Checks a score without a runtime (the v4 styles: pop, sung, ballad, rap; for a bundle's own, scyllasband_score_parse_for) and
    returns it normalized after transposing it by `transpose` semitones: {"text", "bpm",

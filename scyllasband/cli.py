@@ -201,9 +201,10 @@ def _speak(args: argparse.Namespace) -> int:
         from .voice_style import STYLE_PRESETS, load_style, render_expression
         expression = STYLE_PRESETS[expression_name] if expression_name else load_style(expression_file)
         result = render_expression(runtime, records, expression, normalize=not args.no_normalize_text,
-                                   progress=_progress(args), **_options(args))
+                                   progress=_progress(args), **_options(args, runtime=runtime))
     else:
-        result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args))
+        result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args),
+                                        **_options(args, runtime=runtime))
     _write_outputs(args, result.audio, result.sample_rate, result.metadata)
     return 0
 
@@ -218,7 +219,8 @@ def _group_speak(args: argparse.Namespace) -> int:
                                 default_delivery=default)
     if not records:
         raise ValueError("No speakable group-speak lines found")
-    result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args))
+    result = runtime.render_records(records, normalize=not args.no_normalize_text, progress=_progress(args),
+                                    **_options(args, runtime=runtime))
     _write_outputs(args, result.audio, result.sample_rate, result.metadata)
     return 0
 
@@ -231,7 +233,8 @@ def _stream(args: argparse.Namespace) -> int:
         args.output.mkdir(parents=True, exist_ok=True)
     sink = args.events.open("w", encoding="utf-8") if args.events else sys.stdout
     try:
-        for event in runtime.synthesize_stream(records, normalize=not args.no_normalize_text, progress=_progress(args), **_options(args)):
+        for event in runtime.synthesize_stream(records, normalize=not args.no_normalize_text, progress=_progress(args),
+                                               **_options(args, runtime=runtime)):
             payload = event.to_dict()
             if event.type == "audio_chunk" and args.output is not None and event.chunk is not None:
                 path = args.output / f"{event.chunk.chunk_id}.wav"
@@ -311,12 +314,17 @@ def _build_native(args: argparse.Namespace) -> int:
     return 0
 
 
-def _options(args: argparse.Namespace) -> dict:
+def _options(args: argparse.Namespace, runtime=None) -> dict:
     result = dict(steps=args.steps, sampler=args.sampler, speed=args.speed, seed=args.seed, temperature=args.temperature,
                   pause_ms=args.pause_ms, style=args.style, creak_rule=getattr(args, "creak_rule", None),
                   edge_silence=getattr(args, "edge_silence", None))
     if getattr(args, "punctuation_pause_ms", 0):
-        if getattr(args, "engine", None) == "python":
+        supports_timing = (
+            getattr(getattr(runtime, "library", None), "has_punctuation_timing", False)
+            if runtime is not None
+            else getattr(args, "engine", None) != "python"
+        )
+        if not supports_timing:
             raise ValueError("Punctuation timing requires the native engine")
         result["punctuation_pause_ms"] = args.punctuation_pause_ms
     return result

@@ -438,7 +438,7 @@ int32_t forward_sing_event(const ScyllasBandEvent *event, void *user_data) {
 // The C request for `request`; `holder` keeps its strings alive while the request is in use.
 ScyllasBandSingRequest native_sing_request(SBScyllasBandSingRequest *request, NSMutableArray *holder) {
     ScyllasBandSingRequest native;
-    scyllasband_sing_request_init(&native);
+    scyllasband_sing_request_init_sized(&native, sizeof(native));
     NSString *score = request.scoreJSON.copy, *voice = request.voiceIdentifier.copy, *language = request.language.copy;
     [holder addObjectsFromArray:@[score ?: @"", voice ?: @"", language ?: @""]];
     native.score_json = score.UTF8String;

@@ -283,7 +283,10 @@ class Native:
     def _sing_request(self, score: dict, voice: str, *, seed: int | None = None, decoder: str | None = None, transpose: int = 0,
                       register: bool = True, pitch_follow: float = 1.0, pitch_level: bool = False):
         request = SingRequest()   # its size against the library's was checked when the library loaded
-        self.lib.scyllasband_sing_request_init(ctypes.byref(request))
+        if hasattr(self.lib, "scyllasband_sing_request_init_sized"):
+            self.lib.scyllasband_sing_request_init_sized(ctypes.byref(request), ctypes.sizeof(SingRequest))
+        else:
+            self.lib.scyllasband_sing_request_init(ctypes.byref(request))
         request._score = json.dumps(score).encode()   # keep the bytes alive with the request
         request.score_json, request.voice_id = request._score, voice.encode()
         if seed is not None:

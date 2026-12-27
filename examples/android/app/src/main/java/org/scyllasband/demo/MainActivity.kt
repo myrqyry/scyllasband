@@ -721,13 +721,16 @@ class MainActivity : AppCompatActivity(), SingHost {
             language = value.getString("language"),
             // Saved v2 axes (energy, tension, ...) are dropped: every v3 control then takes the voice's own.
             delivery = ScyllasBandDelivery(
-                intensity = delivery.optDouble("intensity").toFloat().takeIf { it.isFinite() },
-                pace = delivery.optDouble("pace").toFloat().takeIf { it.isFinite() },
-                pitch = delivery.optDouble("pitch").toFloat().takeIf { it.isFinite() },
+                intensity = delivery.optFiniteFloat("intensity"),
+                pace = delivery.optFiniteFloat("pace"),
+                pitch = delivery.optFiniteFloat("pitch"),
             ).coerceToUiRange(),
             style = value.optString("style").takeIf { it.isNotEmpty() },
         )
     }
+
+    private fun JSONObject.optFiniteFloat(key: String): Float? =
+        if (has(key) && !isNull(key)) optDouble(key).toFloat().takeIf { it.isFinite() } else null
 
     private fun snapshotToJson(snapshot: SpeakerDocumentSnapshot): JSONObject {
         val points = JSONArray()

@@ -138,7 +138,7 @@ def normalize_request(record: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def request_spec(request: Mapping[str, Any] | None) -> str:
-    return "default" if request is None else delivery_spec(request)
+    return "default" if request is None else delivery_spec(request, _ANY_RANGE)
 
 
 def records_from_text(text: str, *, voice: str, language: str | None, delivery: Any = None, intensity: float | None = None,

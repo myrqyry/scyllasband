@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
     std::string bundle, text, output, metadata_path, sampler, accelerator = "cpu";
     std::string score, decoder;
     ScyllasBandSingRequest sing_request;
-    scyllasband_sing_request_init(&sing_request);
+    scyllasband_sing_request_init_sized(&sing_request, sizeof(sing_request));
     int sing_steps = 0;
     ScyllasBandRequest request;
     scyllasband_request_init(&request);

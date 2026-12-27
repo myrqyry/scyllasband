@@ -79,18 +79,36 @@ int main(int argc, char** argv) {
         fprintf(stderr, "FAIL version %s is not 3.x\n", version());
         ++failures;
     }
-    /* The sing request: 3.4.0 adds two fields after `decoder`; a request of the earlier size is still taken. */
+    /* The sing request: 3.4.0 adds two fields after `decoder`; the legacy initializer must preserve the 3.1.0 write boundary. */
     void (*sing_init)(ScyllasBandSingRequest*) = (void (*)(ScyllasBandSingRequest*))dlsym(library, "scyllasband_sing_request_init");
+    void (*sing_init_sized)(ScyllasBandSingRequest*, uint32_t) =
+        (void (*)(ScyllasBandSingRequest*, uint32_t))dlsym(library, "scyllasband_sing_request_init_sized");
     ScyllasBandStatus (*preview)(ScyllasBandRuntime*, const ScyllasBandSingRequest*, int32_t, ScyllasBandAudio*) =
         (ScyllasBandStatus (*)(ScyllasBandRuntime*, const ScyllasBandSingRequest*, int32_t, ScyllasBandAudio*))dlsym(library, "scyllasband_sing_preview");
     void (*audio_free)(ScyllasBandAudio*) = (void (*)(ScyllasBandAudio*))dlsym(library, "scyllasband_audio_free");
-    if (!sing_init || !preview || !audio_free) {
+    if (!sing_init || !sing_init_sized || !preview || !audio_free) {
         fprintf(stderr, "FAIL the sing request functions are not exported\n");
         return 1;
     }
+    const uint32_t v31_size = (uint32_t)offsetof(ScyllasBandSingRequest, pitch_follow);
+    unsigned char guarded[sizeof(ScyllasBandSingRequest)];
+    memset(guarded, 0xaa, sizeof(guarded));
+    sing_init((ScyllasBandSingRequest*)guarded);
+    if (((const ScyllasBandSingRequest*)guarded)->struct_size != v31_size ||
+        ((const ScyllasBandSingRequest*)guarded)->use_register != 1) {
+        fprintf(stderr, "FAIL legacy sing_request_init defaults or struct_size\n");
+        ++failures;
+    }
+    for (size_t i = v31_size; i < sizeof(guarded); ++i) {
+        if (guarded[i] != 0xaa) {
+            fprintf(stderr, "FAIL legacy sing_request_init wrote past ABI 3.1.0 boundary at byte %zu\n", i);
+            ++failures;
+            break;
+        }
+    }
     ScyllasBandSingRequest sing;
     memset(&sing, 0xff, sizeof(sing));
-    sing_init(&sing);
+    sing_init_sized(&sing, (uint32_t)sizeof(sing));
     if (sing.struct_size != sizeof(sing) || sing.pitch_follow != 1.0f || sing.pitch_level != 0 || sing.use_register != 1 ||
         offsetof(ScyllasBandSingRequest, pitch_follow) < offsetof(ScyllasBandSingRequest, decoder) + sizeof(sing.decoder)) {
         fprintf(stderr, "FAIL sing request defaults or layout\n");

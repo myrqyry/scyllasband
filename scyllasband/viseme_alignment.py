@@ -35,6 +35,7 @@ _VOWELS = {
 }
 _CONSONANTS = set("bcdfhjklmnprstvwxyzçðŋɗɟɡɣɲɹɾʁʃʎʐʒʔʝβθ")
 _MODIFIERS = set("124567ˈˌː̩̪̃ʲ")
+_EVENT_MARKS = frozenset({"<breath>", "<nonverbal>", "<nv>", "<nv_long>"})
 _SILENCE = {"<sil>", "<pad>", "<unk>"}
 
 # Canonical IPA -> OVR 15-viseme projection. Every consonant maps to an
@@ -77,7 +78,7 @@ def _is_silence(phone: str) -> bool:
 
 
 def _is_known_phone(phone: str) -> bool:
-    return phone in _VOWELS or phone in _CONSONANTS or phone in _MODIFIERS or _is_silence(phone)
+    return phone in _VOWELS or phone in _CONSONANTS or phone in _MODIFIERS or phone in _EVENT_MARKS or _is_silence(phone)
 
 
 def _frames_to_ms(frames: int, sample_rate: int = SAMPLE_RATE) -> float:
@@ -88,7 +89,7 @@ def _code(phone: str) -> int | None:
     """Return the VRM-6 integer code (0..5) for a single IPA phone symbol."""
     if phone in _VOWELS:
         return _VOWELS[phone]
-    if phone in _CONSONANTS or phone in _MODIFIERS or _is_silence(phone):
+    if phone in _CONSONANTS or phone in _MODIFIERS or phone in _EVENT_MARKS or _is_silence(phone):
         return 0
     return None
 
@@ -104,7 +105,7 @@ def _phone_to_ovr15_name(phone: str) -> str:
     mapped = _OVR15_MAP.get(phone)
     if mapped is not None:
         return mapped
-    if _is_silence(phone) or phone in _MODIFIERS:
+    if _is_silence(phone) or phone in _MODIFIERS or phone in _EVENT_MARKS:
         return "sil"
     raise ValueError(f"Unknown IPA phoneme symbol: {phone!r}")
 
@@ -170,7 +171,7 @@ def extract_timed_phonemes(
         for phone, frames in zip(phones, durations):
             if not isinstance(phone, str) or not isinstance(frames, int) or isinstance(frames, bool) or frames < 0:
                 return None
-            if not _is_known_phone(phone) or frames > 1024 or (phone in _MODIFIERS and frames != 0):
+            if not _is_known_phone(phone) or frames > 1024 or ((phone in _MODIFIERS or phone in _EVENT_MARKS) and frames != 0):
                 return None
             if not frames:
                 chunk_spans.append(None)
@@ -189,7 +190,7 @@ def extract_timed_phonemes(
             if not all(type(w) is int and 0 <= w < len(phones) for w in raw_word_starts):
                 return None
             first_idx = next(
-                (i for i, p in enumerate(phones) if not _is_silence(p) and p not in _MODIFIERS),
+                (i for i, p in enumerate(phones) if not _is_silence(p) and p not in _MODIFIERS and p not in _EVENT_MARKS),
                 None,
             )
             if first_idx is not None:
